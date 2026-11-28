@@ -8,6 +8,8 @@ import {
   GOAL_SHAPES,
   MAX_ACTIVE_GOALS,
   MAX_CHAPTERS_PER_DAY,
+  PLAN_CHOICES,
+  READING_ANCHORS,
   READING_PLAN_JSON_PROPERTIES,
   checkGoalReading,
   goalReadingSchema,
@@ -49,6 +51,8 @@ export type GoalEvent =
         workingNotes?: string;
         reading?: Reading;
         shape?: Exclude<(typeof GOAL_SHAPES)[number], "grow">;
+        anchor?: (typeof READING_ANCHORS)[number];
+        plan?: (typeof PLAN_CHOICES)[number];
       };
     }
   | {
@@ -105,6 +109,8 @@ const updateGoalSchema = z.object({
   workingNotes: optionalText(1000),
   reading: goalReadingSchema,
   shape: z.enum(["finish", "practice", "learn"]).nullish(),
+  anchor: z.enum(READING_ANCHORS).nullish(),
+  plan: z.enum(PLAN_CHOICES).nullish(),
 });
 
 const logProgressSchema = z.object({
@@ -254,7 +260,7 @@ export function createGoalToolRunner(args: {
     // real change to anything else it is the model's own addition, so it is ignored; next to the
     // goal's current values repeated, it stands.
     const statusIgnored = Boolean(
-      input.status && (title || path || rhythm || endDate || reading || shape || input.workingNotes)
+      input.status && (title || path || rhythm || endDate || reading || shape || input.workingNotes || input.anchor || input.plan)
     );
     const status = statusIgnored ? undefined : input.status;
 
@@ -267,6 +273,8 @@ export function createGoalToolRunner(args: {
       ...(input.workingNotes ? { workingNotes: input.workingNotes } : {}),
       ...(reading ? { reading } : {}),
       ...(shape ? { shape } : {}),
+      ...(input.anchor ? { anchor: input.anchor } : {}),
+      ...(input.plan ? { plan: input.plan } : {}),
     };
     if (!Object.keys(changes).length) {
       // Asked for values the goal already has (say, saving steps it already holds): that is done,
@@ -434,7 +442,7 @@ export const buildGoalTools = (): ResponsesTool[] => [
     type: "function",
     name: "update_goal",
     description:
-      "Change one of the user's active goals because they asked, or keep your own working notes on it. Use the goal id from the goals list. Also use it to give a reading goal that has no reading schedule one, once the user agrees, and to change the pace or finish date of one that has. When a change makes the goal's title wrong or misleading (a duration, date or pace in it that no longer matches, or the aim itself changed), pass title in the same call with the smallest change to the user's wording; also pass it when the user asks to rename the goal. Never for another reason. Include only the fields the user asked to change and leave every other field out; do not repeat the goal's current values.",
+      "Change one of the user's active goals because they asked, or keep your own working notes on it, or, on a reading goal, record what matters to them (anchor) or make the call on its plan (plan). Use the goal id from the goals list. Also use it to give a reading goal that has no reading schedule one, once the user agrees, and to change the pace or finish date of one that has. When a change makes the goal's title wrong or misleading (a duration, date or pace in it that no longer matches, or the aim itself changed), pass title in the same call with the smallest change to the user's wording; also pass it when the user asks to rename the goal. Never for another reason. Include only the fields the user asked to change and leave every other field out; do not repeat the goal's current values.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -477,6 +485,18 @@ export const buildGoalTools = (): ResponsesTool[] => [
           description: "Change what kind of goal this is. Set finish together with reading for a read-through goal. Never for a grow goal. Otherwise leave it out.",
         },
         status: { type: "string", enum: ["paused", "released", "completed"], description: "Only when the user asks to pause, let go of, or finish the goal, and then it must be the ONLY field in the call. Never add it to a call that changes anything else." },
+        anchor: {
+          type: "string",
+          enum: [...READING_ANCHORS],
+          description:
+            "Reading goals only: what matters to them, as you understand it from the conversation. date: finishing by the finish date matters (a deadline, an occasion, keeping with a group). pace: keeping the rhythm matters more than when it ends. open: no deadline at all. The app adapts the plan by it when they fall behind or read ahead. Leave out unless what they said tells you, or changes it.",
+        },
+        plan: {
+          type: "string",
+          enum: [...PLAN_CHOICES],
+          description:
+            "Reading goals only: your call on how the plan goes on. catch_up keeps the finish date and spreads what was missed over the days left. move_finish keeps the pace and moves the finish (later when behind, earlier when ahead). undo puts back the last change made to the plan. The app works out every date and pace. Use it when what they say shows which they would want, or when they ask.",
+        },
         workingNotes: {
           type: "string",
           maxLength: 1000,

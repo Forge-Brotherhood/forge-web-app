@@ -14,6 +14,11 @@ export type GoalRhythm = (typeof GOAL_RHYTHMS)[number];
 /** At most this many goals are active at once. The app enforces it; the server refuses a fourth. */
 export const MAX_ACTIVE_GOALS = 3;
 
+/** What a reading goal is anchored to: finishing by its date, keeping its pace, or no deadline. */
+export const READING_ANCHORS = ["date", "pace", "open"] as const;
+/** Lumen's call on a reading plan that has fallen behind or read ahead (adaptive-goals-plan.md). */
+export const PLAN_CHOICES = ["catch_up", "move_finish", "undo"] as const;
+
 /** A reading goal's pace: whole chapters a day. The device works out the end date from it when none is given. */
 export const MAX_CHAPTERS_PER_DAY = 20;
 export const chaptersPerDaySchema = z.number().int().min(1).max(MAX_CHAPTERS_PER_DAY);

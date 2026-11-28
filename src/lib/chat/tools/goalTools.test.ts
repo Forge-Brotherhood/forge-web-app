@@ -623,3 +623,12 @@ test("a plan's default spread is left out, so the same plan repeated with it cha
   const current: ContextGoal = { ...goal("g4", "Read Exodus"), category: "reading", reading: { books: ["EXO"] } };
   assert.deepEqual(JSON.parse(run("update_goal", { goalId: "g4", reading: defaults }, { goals: [current] }).output), { ok: true, unchanged: true });
 });
+
+test("update_goal passes a reading plan's anchor and Lumen's call on it to the app", () => {
+  assert.deepEqual(changesOf(runCurrent({ anchor: "date" })), { anchor: "date" });
+  assert.deepEqual(changesOf(runCurrent({ plan: "catch_up" })), { plan: "catch_up" });
+  assert.deepEqual(changesOf(runCurrent({ anchor: "pace", plan: "move_finish" })), { anchor: "pace", plan: "move_finish" });
+  assert.equal(reason(runCurrent({ plan: "skip_ahead" })), "invalid_arguments: plan");
+  // A pause next to a plan call is the model's own addition, so it is left out.
+  assert.equal(runCurrent({ plan: "undo", status: "paused" }).statusIgnored, true);
+});
