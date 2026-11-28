@@ -511,7 +511,7 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
       },
       steps: {
         type: "array",
-        description: "goal_path only, optional: a path you are proposing, 1 to 12 short step titles in order. Leave out to show the stored path.",
+        description: "goal_path only, optional: a path you are setting, 1 to 12 short step titles in order. It is saved as the goal's path when the card shows. Leave out to show the stored path.",
         items: { type: "string" },
       },
       shape: { type: "string", enum: [...GOAL_SHAPES], description: "goal_proposal only: finish, practice, learn or grow." },
@@ -601,7 +601,7 @@ export const buildUiBlocksSystemPrompt = (kinds: GuideBlockKind[], passage: Pass
     goal_proposal:
       "- goal_proposal: only outside a goal's own conversation, when what the user has said points to a goal they have not stated outright (they keep coming back to Paul's letters, or they say they wish they prayed more). Give the goal in their own words as title, a shape (finish: get through something by a date, practice: keep a rhythm, learn: study a subject, grow: change in who they are), a category, and one line on how you would help. For a goal about reading the Bible, also give reading with the book codes in reading order, or the passages for a study of chosen passages (and endDate if they named one, or chaptersPerDay if they named a pace instead), so the app can set up the schedule when they say yes. The user decides with a button; never create the goal yourself in that case. Don't use it for a goal they have plainly stated (use set_goal), or one they have already declined.",
     goal_path:
-      "- goal_path: inside a goal's own conversation, to show the approach to the goal. Give this goal's goalId, and steps only for a path you are proposing. Leave steps out to show the stored path. The app fills in the rest. Never write the steps out in your prose as well.",
+      "- goal_path: inside a goal's own conversation, to show the approach to the goal. Give this goal's goalId, and steps only for a new path you are setting (it is saved as the goal's path). Leave steps out to show the stored path. The app fills in the rest. Never write the steps out in your prose as well.",
     goal_progress:
       "- goal_progress: inside a goal's own conversation, when the user asks how they are doing or where things stand, or when seeing it would help them. Give this goal's goalId. The app fills in every figure and date from their own records, so never state or estimate those yourself, and say how it is going in a sentence of your own, never as a score. Show at most one goal card per reply.",
     reading_card:
