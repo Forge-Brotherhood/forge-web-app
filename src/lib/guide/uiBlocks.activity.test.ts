@@ -95,6 +95,10 @@ test("journal_card carries the entry's title, how it begins and the reading it i
   assert.equal((await journal({ goalId: "g2", title: "Known", seed }, ["g1"])).ok, false);
   assert.equal((await journal({ goalId: "g1", title: "Known", seed: "Too short." }, ["g1"])).ok, false);
 
+  // Outside a goal's conversation it needs no goal.
+  const anywhere = await journal({ title: "Known", seed }, ["g1"]);
+  assert.ok(anywhere.ok && !("goalId" in wire(anywhere.block)));
+
   const prompt = buildUiBlocksSystemPrompt(["journal_card"]);
   assert.ok(prompt.includes("- journal_card:"));
   assert.ok((buildShowBlockTool(["journal_card"]).parameters as any).properties.seed);
