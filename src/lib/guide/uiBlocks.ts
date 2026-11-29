@@ -273,7 +273,8 @@ export type GuideBlock =
       kind: "journal_card";
       v: 1;
       fallback_text: string;
-      goalId: string;
+      /** The goal whose conversation it came from; absent in any other conversation. */
+      goalId?: string;
       title: string;
       /** A few sentences in the user's own voice, ending on an open line, for them to change and go on from. */
       seed: string;
@@ -434,7 +435,7 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("journal_card"),
-    goalId: z.string().trim().min(1).max(128),
+    goalId: optionalText(128),
     title: z.string().trim().min(1).max(80),
     seed: z.string().trim().min(20).max(600),
     ref_key: optionalText(30),
@@ -491,7 +492,7 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
         description:
           "context_callout (required, under 60 characters) or prayer_card, cross_refs, map_card (optional): a short title. goal_proposal (required, under 120 characters): the goal in the user's own words. journal_card (required, under 80 characters): the entry's title, in the user's voice.",
       },
-      goalId: { type: "string", description: "goal_path, goal_progress, reading_card, prompt_card and journal_card only: the id of the goal, from the goals list." },
+      goalId: { type: "string", description: "goal_path, goal_progress, reading_card and prompt_card only: the id of the goal, from the goals list. journal_card, optional: the goal it belongs to (see journal_card)." },
       prompt: { type: "string", description: "prompt_card only: the one question for the user to write on, 10 to 280 characters, in your own plain words." },
       seed: {
         type: "string",
@@ -609,7 +610,7 @@ export const buildUiBlocksSystemPrompt = (kinds: GuideBlockKind[], passage: Pass
     prompt_card:
       "- prompt_card: inside a goal's own conversation, when you want the user to write on one question. Give this goal's goalId and the question as prompt. Say a sentence of your own first, and do not repeat the question in your prose. Show at most one goal card per reply.",
     journal_card:
-      "- journal_card: inside a goal's own conversation, often after a reflection on a reading, when the user has said something worth keeping and more could come of writing it down. Give this goal's goalId, a title, the seed (how the entry begins, in their voice) and, when it is about a reading, its ref_key. Ask in a sentence of your own first whether they would like to write more while it is fresh, and do not repeat the seed in your prose. Offer it once in a conversation, and not again if they pass. Show at most one goal card per reply.",
+      "- journal_card: in any conversation, offer it yourself, without waiting to be asked, once something real has come up that writing could help them take further: at the journal step of a reflection on a reading, or after they have opened up about a struggle, a hurt, an insight or a prayer. The natural moment is a pause: they thank you, say they need to sit with it or think about it, or you have just helped them name something. Ask in a sentence of your own whether they would like to write about it while it is fresh, and show the card in that same reply; do not repeat the seed in your prose. Give a title, the seed (how the entry begins, in their voice) and, when it is about a reading, its ref_key. In a goal's own conversation give that goal's goalId; in another conversation give a goalId only when the conversation is plainly about one of their goals, and otherwise leave it out. Offer it once in a conversation, and not again if they pass. Show at most one goal card per reply.",
     recap_card: "- recap_card: only the heartbeat posts this, from the user's brief. Never use it in a conversation.",
     milestone_card: "- milestone_card: only the heartbeat posts this, from the user's brief. Never use it in a conversation.",
     note_recall: "- note_recall: only the heartbeat posts this, from the user's brief. Never use it in a conversation.",
@@ -845,7 +846,7 @@ export async function resolveShowBlockCall(args: {
   }
 
   if (input.kind === "journal_card") {
-    if (args.goalIds && !args.goalIds.includes(input.goalId)) return { ok: false, reason: "goalId is not one of the user's goals" };
+    if (input.goalId && args.goalIds && !args.goalIds.includes(input.goalId)) return { ok: false, reason: "goalId is not one of the user's goals" };
     const ref = input.ref_key ? parseReadingRef(input.ref_key) : null;
     if (input.ref_key && !ref) return { ok: false, reason: "ref_key must be BOOK:CHAPTER, BOOK:FIRST-LAST or BOOK:CHAPTER:FIRST-LAST" };
     return {
@@ -854,7 +855,7 @@ export async function resolveShowBlockCall(args: {
         id: args.blockId,
         kind: "journal_card",
         v: 1,
-        goalId: input.goalId,
+        ...(input.goalId ? { goalId: input.goalId } : {}),
         title: input.title,
         seed: input.seed,
         ...(ref ? { ref_key: ref.refKey, reference: ref.reference } : {}),

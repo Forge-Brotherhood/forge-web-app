@@ -342,10 +342,16 @@ export async function handleChatRequest(args: {
         // The greeting gets no model-chosen cards; at most a rule-based chapter map after its text.
         // The start of a reflection is Lumen's own words and one question: no card, and verses are links in the text.
         const isReflecting = Boolean(args.input.goalThread) && message === GOAL_THREAD_REFLECT_MESSAGE;
+        // Later turns of a reflection let them answer in their own words: no quick replies.
+        const isInReflection = Boolean(args.input.goalThread?.reflection?.turn);
         // Verses in an answer are links in its text, so the model never shows them as a passage card
         // (the heartbeat's verse to carry still uses one).
         const modelBlockKinds =
-          isGreeting || isReflecting ? [] : blockKinds.filter((k) => !HEARTBEAT_ONLY_BLOCK_KINDS.includes(k) && k !== "passage_card");
+          isGreeting || isReflecting
+            ? []
+            : blockKinds.filter(
+                (k) => !HEARTBEAT_ONLY_BLOCK_KINDS.includes(k) && k !== "passage_card" && !(isInReflection && k === "quick_replies")
+              );
         // Honored only when it is a card the model may show in this reply.
         const requestedKind = modelBlockKinds.find((k) => k === args.input.requestedBlock);
         const passagePlaces =

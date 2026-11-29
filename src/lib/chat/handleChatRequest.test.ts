@@ -606,14 +606,15 @@ test("a fourth goal is refused with nothing sent to the app, and a goal that is 
 
   const { events, done } = await chat({ message: "Do these.", context: { ...goalContext, goals: three } });
 
-  assert.deepEqual(
-    done.items.filter((i: any) => i.type === "function_call_output").map((i: any) => [i.call_id, i.output]),
-    [
-      ["call_set", '{"ok":false,"reason":"goal_limit_reached"}'],
-      ["call_update", '{"ok":false,"reason":"unknown_goal"}'],
-      ["call_log", '{"ok":true}'],
-    ]
-  );
+  const outputs = done.items.filter((i: any) => i.type === "function_call_output").map((i: any) => [i.call_id, i.output]);
+  assert.deepEqual(outputs.slice(0, 2), [
+    ["call_set", '{"ok":false,"reason":"goal_limit_reached"}'],
+    ["call_update", '{"ok":false,"reason":"unknown_goal"}'],
+  ]);
+  // A reading from their own Bible is logged, and answered with the reflection to begin.
+  assert.equal(outputs[2][0], "call_log");
+  assert.equal(JSON.parse(outputs[2][1]).ok, true);
+  assert.match(JSON.parse(outputs[2][1]).reflect, /Numbers 14 in their own Bible/);
   assert.deepEqual(
     events.filter((e) => e.type === "goal").map((e) => [e.action, e.goalId]),
     [["log_progress", "goal-1"]]

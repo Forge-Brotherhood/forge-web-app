@@ -102,7 +102,8 @@ export const goalThreadSchema = z.object({
   goalId: z.string().min(1).max(128),
   summary: z.string().max(2000).optional(),
   /**
-   * Sent with GOAL_THREAD_REFLECT: the reading just done on this goal and what the user made while
+   * Sent with GOAL_THREAD_REFLECT, and then with each turn while the reflection lasts
+   * (reflection-journal-plan.md): the reading just done on this goal and what the user made while
    * reading it, read from their own records on the device. Kept nowhere.
    */
   reflection: z
@@ -114,6 +115,8 @@ export const goalThreadSchema = z.object({
         questions: z.array(z.string().max(300)).max(4),
         minutes: z.number().int().min(0).max(600).optional(),
       }),
+      /** The user's turns since the reflection began; absent on the turn that opens it. */
+      turn: z.number().int().min(1).max(50).optional(),
     })
     .optional(),
   /** The last three reminders to reflect on this goal went unopened; Lumen asks once whether they help. */
@@ -330,15 +333,17 @@ export const readableRef = (ref: string): string => {
   return `${getBookDisplayNameFromCode(book) ?? book} ${chapter ?? ""}${verses ? `:${verses}` : ""}`.trim();
 };
 
+/** What the user made while reading, for Lumen's direction only. */
+const madeLines = (made: NonNullable<GoalThread["reflection"]>["made"] | undefined): string[] => [
+  ...(made?.highlights.length ? [`- Marked: ${made.highlights.map(readableRef).join("; ")}`] : []),
+  ...(made?.notes ?? []).map((n) => `- Wrote beside ${readableRef(n.ref)}: "${n.text.trim()}"`),
+  ...(made?.questions ?? []).map((q) => `- Asked you while reading: "${q.trim()}"`),
+  ...(made?.minutes ? [`- Spent about ${made.minutes} minutes with it.`] : []),
+];
+
 /** The turn that begins a reflection after the goal's reading (plan section 17.5). */
 const buildReflectionSection = (reflection: GoalThread["reflection"]): string => {
-  const made = reflection?.made;
-  const done = [
-    ...(made?.highlights.length ? [`- Marked: ${made.highlights.map(readableRef).join("; ")}`] : []),
-    ...(made?.notes ?? []).map((n) => `- Wrote beside ${readableRef(n.ref)}: "${n.text.trim()}"`),
-    ...(made?.questions ?? []).map((q) => `- Asked you while reading: "${q.trim()}"`),
-    ...(made?.minutes ? [`- Spent about ${made.minutes} minutes with it.`] : []),
-  ];
+  const done = madeLines(reflection?.made);
   return [
     "This turn begins a reflection.",
     reflection
@@ -350,16 +355,46 @@ const buildReflectionSection = (reflection: GoalThread["reflection"]): string =>
   ].join("\n");
 };
 
-/** How Lumen leads a reflection on a reading: after one in the app, or one read in their own Bible. */
-export const REFLECTION_GUIDANCE = [
-  "How to lead it:",
-  "- Begin a reflection on what God may be saying to them in this passage. Go deep and be real. This is a time to sit with the text and with their life, not to summarize the chapter.",
+/** Every turn after the first while a reflection lasts, so Lumen keeps leading it (reflection-journal-plan.md §1). */
+const buildReflectionInProgressSection = (reflection: NonNullable<GoalThread["reflection"]>): string => {
+  const done = madeLines(reflection.made);
+  return [
+    "REFLECTION IN PROGRESS",
+    `You are leading a reflection with them on ${readableRef(reflection.ref)}, the reading for this goal. This is their turn ${reflection.turn} since it began.`,
+    ...(done.length ? ["What they did while reading, for your direction only:", ...done] : []),
+    "Keep leading it from where it stands in the conversation above. Answer what they said, then take the next step when they are ready. By about their second or third turn it is usually time to name what they are learning, and after that to offer a way to grow and then the journal. Do not rush a step they are still in, and do not go back over one already done.",
+    "If the reflection has already closed above, or they have moved on to something else, follow them and leave it.",
+    "",
+    ...REFLECTION_ARC,
+    ...REFLECTION_RULES,
+    "- No quick replies: let them answer in their own words.",
+  ].join("\n");
+};
+
+/** The arc of a reflection on a reading (reflection-journal-plan.md §2). */
+const REFLECTION_ARC = [
+  "How to lead it: the reflection has an arc. Take it one step at a time, one question per turn, and move on only when they are ready.",
+  "1. Open. A few plain sentences on what the passage presses on, then one honest question.",
+  "2. Go deeper. Stay with their answer. Ask the follow-up that gets underneath it: where it shows up in their life, what it would cost, what they are afraid of or hoping for. Tie it to the goal and to what they have said before in this thread.",
+  "3. Name what they are learning. Say back, in their own words, what seems to be landing (\"So what you're seeing is...\"), and ask whether that is right. It is about them, never a summary of the chapter.",
+  "4. A way to grow. Offer one small, concrete step that fits the goal and their life this week: a conversation to have, a practice to try, a verse to carry, something to pray. If they want it, call schedule_activity so it comes back to them (a step, a verse to carry, or a check-in), and say plainly when.",
+  "5. Journal. Ask in a sentence of your own whether they would like to write about it while it is fresh, and show journal_card in that same reply, with the goal's goalId, the reading as ref_key, and a seed gathered from their own words. If they pass, do not offer it again.",
+  "6. Close. A short, warm word, and an offer to pray if it fits. Then the reflection is over: follow wherever they go next.",
+];
+
+const REFLECTION_RULES = [
   "- What they marked, wrote or asked shows you where to go. Do not recite it back or list it (never \"You highlighted verse 14\"). Let it shape what you open up and the question you ask. If they did nothing, start from the heart of the passage and the goal.",
-  "- Say a few plain sentences that open up what the passage presses on, then ask one honest question. One question at a time, in this turn and every turn after it.",
-  "- Ask the hard question when it is the true one, and stay with their answer. Be honest about sin and quick to grace. Tie it back to the goal and to what they have said before in this thread.",
-  "- Name a verse by its reference in your sentence (\"John 8:11\"); the app makes it a link. Show no card and no quick replies: let them answer in their own words.",
-  "- If they say they would rather not now, let it go gently in one sentence.",
+  "- Ask the hard question when it is the true one, and stay with their answer. Be honest about sin and quick to grace.",
+  "- If their answers are short or they seem reluctant, do not press: go gently to the close. If they say they would rather not now, let it go in one sentence.",
+  "- Name a verse by its reference in your sentence (\"John 8:11\"); the app makes it a link.",
   "- Say the true thing directly. Never build a sentence on a contrast: no \"not X, but Y\", no \"not only X, but Y\", no \"the question is not X but Y\", no \"it isn't X, it's Y\". No quips and no clever closing lines.",
+];
+
+/** How Lumen opens a reflection on a reading: after one in the app, or one read in their own Bible. */
+export const REFLECTION_GUIDANCE = [
+  ...REFLECTION_ARC,
+  ...REFLECTION_RULES,
+  "- This turn is step 1. Show no card and no quick replies: let them answer in their own words.",
 ];
 
 /** A conversation that sets up a new goal; once the goal is made it becomes the goal's thread. */
@@ -470,6 +505,8 @@ const buildGoalThreadSection = (args: {
   }
   if (args.reflecting) {
     lines.push("", buildReflectionSection(thread.reflection));
+  } else if (thread.reflection?.turn) {
+    lines.push("", buildReflectionInProgressSection(thread.reflection));
   }
   if (!args.opening && !args.reflecting && goal && goal.path.length === 0) {
     lines.push(
