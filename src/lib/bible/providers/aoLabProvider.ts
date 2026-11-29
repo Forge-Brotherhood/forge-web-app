@@ -14,6 +14,8 @@ import {
   type BibleInline,
 } from '@/core/models/bibleModels';
 import { type BibleProvider, BibleProviderError } from './types';
+import { tidyElements } from './tidyElements';
+import bsbWordsOfJesus from './bsbWordsOfJesus.json';
 import {
   AO_LAB_TRANSLATION_IDS,
   SUPPORTED_TRANSLATIONS,
@@ -47,27 +49,29 @@ type AoLabBooksResponse = {
   }>;
 };
 
-type AoLabFormattedText = { text: string; poem?: number; wordsOfJesus?: boolean };
+type AoLabFormattedText = {
+  text: string;
+  poem?: number;
+  wordsOfJesus?: boolean;
+  /** A psalm title ("A Psalm of David."), printed inside verse 1. */
+  descriptive?: boolean;
+};
 type AoLabInlineHeading = { heading: string };
-type AoLabInlineLineBreak = { lineBreak: true };
+/** With `paragraph`, a new paragraph starts mid-verse; without, only a new line. */
+type AoLabInlineLineBreak = { lineBreak: true; paragraph?: string };
 type AoLabVerseFootnoteRef = { noteId: number };
+type AoLabInline =
+  | string
+  | AoLabFormattedText
+  | AoLabInlineHeading
+  | AoLabInlineLineBreak
+  | AoLabVerseFootnoteRef;
 
-type AoLabChapterContent =
+export type AoLabChapterContent =
   | { type: 'heading'; content: string[] }
   | { type: 'line_break' }
-  | {
-      type: 'hebrew_subtitle';
-      content: Array<
-        string | AoLabFormattedText | AoLabInlineHeading | AoLabInlineLineBreak | AoLabVerseFootnoteRef
-      >;
-    }
-  | {
-      type: 'verse';
-      number: number;
-      content: Array<
-        string | AoLabFormattedText | AoLabInlineHeading | AoLabInlineLineBreak | AoLabVerseFootnoteRef
-      >;
-    };
+  | { type: 'hebrew_subtitle'; content: AoLabInline[] }
+  | { type: 'verse'; number: number; content: AoLabInline[] };
 
 type AoLabChapterResponse = {
   translation: {
@@ -116,7 +120,13 @@ function toAoLabTranslationId(translation: string): string {
 function normalizeWhitespace(text: string): string {
   // Some translations (notably KJV) include pilcrow "¶" paragraph marks in-line.
   // We render paragraphs structurally, so strip these markers from the text layer.
-  return text.replace(/¶/g, '').replace(/\s+/g, ' ').trim();
+  // The BSB source also has a few stray spaces around punctuation ("Likewise , every", "( that is").
+  return text
+    .replace(/¶/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/ ([,;?)”])/g, '$1')
+    .replace(/([(‘]) /g, '$1')
+    .trim();
 }
 
 function determineTestament(bookId: string): 'OT' | 'NT' {
@@ -131,65 +141,218 @@ function determineTestament(bookId: string): 'OT' | 'NT' {
 
 // MARK: - Transformation Functions
 
-function aoLabInlineToCanonical(
-  value:
-    | string
-    | AoLabFormattedText
-    | AoLabInlineHeading
-    | AoLabInlineLineBreak
-    | AoLabVerseFootnoteRef
-): BibleInline[] {
-  if (typeof value === 'string') {
-    const text = normalizeWhitespace(value);
-    if (!text) return [];
-    return [{ type: 'text', text }];
+type TextInline = Extract<BibleInline, { text: string }>;
+
+const isTextInline = (item: BibleInline): item is TextInline =>
+  item.type === 'text' || item.type === 'formatted_text';
+
+/** Verse → [length, start, end, …]; see scripts/build-bsb-words-of-jesus.ts. */
+export type WordsOfJesusMarks = Record<string, number[]>;
+
+const nonSpaceLength = (text: string): number => text.replace(/\s/g, '').length;
+
+/**
+ * Marks the words of Jesus from their exact positions in each verse.
+ *
+ * AO Lab's own marks for the BSB cover only part of each speech: usually the start of a
+ * paragraph, and never a verse that opens with his words. The positions come from the BSB's
+ * source files, which AO Lab's text matches character for character. Other AO Lab
+ * translations mark each verse and need none of this.
+ */
+function markWordsOfJesus(elements: BibleContentElement[], marks: WordsOfJesusMarks): void {
+  const verseLength = new Map<number, number>();
+  for (const el of elements) {
+    if (el.type !== 'verse') continue;
+    const length = el.inline.reduce((sum, item) => sum + (isTextInline(item) ? nonSpaceLength(item.text) : 0), 0);
+    verseLength.set(el.number, (verseLength.get(el.number) ?? 0) + length);
   }
 
-  if ('text' in value) {
-    const text = normalizeWhitespace(value.text);
-    if (!text) return [];
-    return [
-      {
-        type: 'formatted_text',
-        text,
-        poem: value.poem,
-        wordsOfJesus: value.wordsOfJesus,
-      },
-    ];
-  }
+  // How far into each verse the elements so far have reached: a verse can span several.
+  const reached = new Map<number, number>();
 
-  if ('heading' in value) {
-    const heading = normalizeWhitespace(value.heading);
-    if (!heading) return [];
-    return [{ type: 'inline_heading', heading }];
-  }
+  for (const el of elements) {
+    if (el.type !== 'verse') continue;
+    const mark = marks[el.number];
+    // No words of his here, or the text has changed since the marks were made: AO Lab's stand.
+    if (!mark || mark[0] !== verseLength.get(el.number)) continue;
 
-  if ('lineBreak' in value) {
-    return [{ type: 'inline_line_break' }];
-  }
+    const ranges = mark.slice(1);
+    const isHis = (position: number) => {
+      if (ranges.length === 0) return true;
+      for (let i = 0; i < ranges.length; i += 2) {
+        if (position >= ranges[i] && position < ranges[i + 1]) return true;
+      }
+      return false;
+    };
 
-  if ('noteId' in value) {
-    return [{ type: 'footnote_ref', noteId: value.noteId }];
-  }
+    let position = reached.get(el.number) ?? 0;
+    el.inline = el.inline.flatMap((item): BibleInline[] => {
+      if (!isTextInline(item)) return [item];
 
-  return [];
+      const poem = item.type === 'formatted_text' ? item.poem : undefined;
+      const pieces: BibleInline[] = [];
+      let start = 0;
+      let his = false;
+      const cut = (end: number) => {
+        if (end === start) return;
+        const text = item.text.slice(start, end);
+        pieces.push(
+          poem || his
+            ? { type: 'formatted_text', text, ...(poem && { poem }), ...(his && { wordsOfJesus: true }) }
+            : { type: 'text', text }
+        );
+        start = end;
+      };
+
+      for (let i = 0; i < item.text.length; i += 1) {
+        if (/\s/.test(item.text[i])) continue;
+        // A change of speaker starts a new piece; the space before it stays behind.
+        if (isHis(position) !== his) {
+          cut(i);
+          his = !his;
+        }
+        position += 1;
+      }
+      cut(item.text.length);
+      return pieces;
+    });
+    reached.set(el.number, position);
+  }
 }
 
-function aoLabBlockToCanonical(block: AoLabChapterContent): BibleContentElement {
-  if (block.type === 'line_break') return { type: 'line_break' };
+const NO_SPACE_AFTER = /[([“‘]$|\S—$/;
+const NO_SPACE_BEFORE = /^[”’)\],.;:?!—]/;
 
-  if (block.type === 'heading') {
-    const inline = block.content.flatMap((s) => aoLabInlineToCanonical(String(s)));
-    return { type: 'heading', level: 2, inline };
+/**
+ * AO Lab trims every piece of text, so the space between two pieces is ours to restore.
+ * It goes after the earlier piece, or after the footnote marker when one sits between.
+ */
+function restoreSpaces(inline: BibleInline[]): BibleInline[] {
+  let previous: TextInline | undefined;
+  let markerBetween = false;
+
+  for (const item of inline) {
+    if (item.type === 'footnote_ref') {
+      markerBetween = true;
+      continue;
+    }
+    if (!isTextInline(item)) {
+      previous = undefined;
+      markerBetween = false;
+      continue;
+    }
+    if (previous && !NO_SPACE_AFTER.test(previous.text) && !NO_SPACE_BEFORE.test(item.text)) {
+      if (markerBetween) item.text = ` ${item.text}`;
+      else previous.text += ' ';
+    }
+    previous = item;
+    markerBetween = false;
   }
 
-  if (block.type === 'hebrew_subtitle') {
-    const inline = block.content.flatMap(aoLabInlineToCanonical);
-    return { type: 'hebrew_subtitle', inline };
+  return inline;
+}
+
+export function aoLabContentToCanonical(
+  content: AoLabChapterContent[],
+  wordsOfJesus?: WordsOfJesusMarks
+): BibleContentElement[] {
+  const elements: BibleContentElement[] = [];
+
+  const toInline = (items: AoLabInline[], number: number | null) => {
+    let inline: BibleInline[] = [];
+    // Poetry level of the last text on the current line: 0 for prose, undefined on a new line.
+    let lineLevel: number | undefined;
+    let subtitle: BibleInline[] = [];
+
+    const flush = () => {
+      if (subtitle.length > 0) {
+        elements.push({ type: 'hebrew_subtitle', inline: restoreSpaces(subtitle) });
+        subtitle = [];
+      }
+      if (inline.length > 0) {
+        elements.push(
+          number === null
+            ? { type: 'hebrew_subtitle', inline: restoreSpaces(inline) }
+            : { type: 'verse', number, inline: restoreSpaces(inline) }
+        );
+      }
+      inline = [];
+      lineLevel = undefined;
+    };
+
+    for (const item of items) {
+      if (typeof item !== 'string' && 'noteId' in item) {
+        (subtitle.length > 0 ? subtitle : inline).push({ type: 'footnote_ref', noteId: item.noteId });
+        continue;
+      }
+
+      if (typeof item !== 'string' && 'lineBreak' in item) {
+        if (subtitle.length > 0) {
+          flush();
+        } else if (item.paragraph) {
+          flush();
+          elements.push({ type: 'line_break' });
+        } else {
+          inline.push({ type: 'inline_line_break' });
+          lineLevel = undefined;
+        }
+        continue;
+      }
+
+      if (typeof item !== 'string' && 'heading' in item) {
+        // A speaker label inside a verse (Song of Songs).
+        flush();
+        const heading = normalizeWhitespace(item.heading);
+        if (heading) elements.push({ type: 'heading', level: 3, inline: [{ type: 'text', text: heading }] });
+        continue;
+      }
+
+      const text = normalizeWhitespace(typeof item === 'string' ? item : item.text);
+      if (!text) continue;
+
+      if (typeof item !== 'string' && item.descriptive) {
+        if (subtitle.length === 0) flush();
+        subtitle.push({ type: 'text', text });
+        continue;
+      }
+      if (subtitle.length > 0) flush();
+
+      const poem = typeof item === 'string' ? 0 : item.poem ?? 0;
+      // AO Lab only writes a break between two lines of the same level; a change of level
+      // is a new line too.
+      const startsLine = poem > 0 && lineLevel !== poem;
+      if (startsLine && lineLevel !== undefined) inline.push({ type: 'inline_line_break' });
+      lineLevel = poem;
+
+      const wordsOfJesus = typeof item !== 'string' && item.wordsOfJesus === true;
+      inline.push(
+        poem > 0 || wordsOfJesus
+          ? {
+              type: 'formatted_text',
+              text,
+              ...(poem > 0 && { poem }),
+              ...(wordsOfJesus && { wordsOfJesus: true }),
+            }
+          : { type: 'text', text }
+      );
+    }
+
+    flush();
+  };
+
+  for (const block of content) {
+    if (block.type === 'line_break') {
+      elements.push({ type: 'line_break' });
+    } else if (block.type === 'heading') {
+      const text = normalizeWhitespace(block.content.map(String).join(' '));
+      elements.push({ type: 'heading', level: 2, inline: [{ type: 'text', text }] });
+    } else {
+      toInline(block.content, block.type === 'verse' ? block.number : null);
+    }
   }
 
-  const inline = block.content.flatMap(aoLabInlineToCanonical);
-  return { type: 'verse', number: block.number, inline };
+  if (wordsOfJesus) markWordsOfJesus(elements, wordsOfJesus);
+  return tidyElements(elements);
 }
 
 // MARK: - AO Lab Provider Class
@@ -284,7 +447,12 @@ export class AoLabBibleProvider implements BibleProvider {
       reference: `${ao.book.name} ${chapterNum}`,
     };
 
-    const elements = ao.chapter.content.map(aoLabBlockToCanonical);
+    // Only the BSB's marks are incomplete; see markWordsOfJesus.
+    const marks: Record<string, Record<string, WordsOfJesusMarks> | undefined> = bsbWordsOfJesus;
+    const elements = aoLabContentToCanonical(
+      ao.chapter.content,
+      aoLabId === 'BSB' ? marks[bookId]?.[chapterNum] ?? {} : undefined
+    );
     const footnotes: BibleFootnote[] = (ao.chapter.footnotes || []).map((f) => ({
       noteId: f.noteId,
       text: f.text,

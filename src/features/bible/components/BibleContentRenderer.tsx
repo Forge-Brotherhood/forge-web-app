@@ -85,11 +85,11 @@ export const getPlainTextFromElements = (elements: BibleContentElement[]) => {
       continue;
     }
 
-    // verse
+    // verse (its text carries its own spacing)
     const verseText = el.inline
       .filter((x) => x.type === "text" || x.type === "formatted_text")
       .map((x) => (x.type === "text" ? x.text : x.text))
-      .join(" ");
+      .join("");
     if (verseText.trim()) parts.push(verseText.trim());
   }
 
@@ -118,7 +118,7 @@ export const BibleContentRenderer = ({ elements, footnotes, className }: BibleCo
               <h3 key={`h-${idx}`} className="mt-6 mb-2 text-base font-semibold">
                 {el.inline.map((inl, j) => (
                   <span key={`h-${idx}-${j}`}>
-                    {renderInline(inl, setOpenFootnoteId, footnoteById)}{" "}
+                    {renderInline(inl, setOpenFootnoteId, footnoteById)}
                   </span>
                 ))}
               </h3>
@@ -130,7 +130,7 @@ export const BibleContentRenderer = ({ elements, footnotes, className }: BibleCo
               <p key={`hs-${idx}`} className="mt-4 mb-2 italic text-sm text-muted-foreground">
                 {el.inline.map((inl, j) => (
                   <span key={`hs-${idx}-${j}`}>
-                    {renderInline(inl, setOpenFootnoteId, footnoteById)}{" "}
+                    {renderInline(inl, setOpenFootnoteId, footnoteById)}
                   </span>
                 ))}
               </p>
@@ -145,7 +145,7 @@ export const BibleContentRenderer = ({ elements, footnotes, className }: BibleCo
               </span>
               {el.inline.map((inl, j) => (
                 <span key={`v-${el.number}-${j}`}>
-                  {renderInline(inl, setOpenFootnoteId, footnoteById)}{" "}
+                  {renderInline(inl, setOpenFootnoteId, footnoteById)}
                 </span>
               ))}
             </p>

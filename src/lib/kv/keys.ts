@@ -24,18 +24,19 @@ export const CacheKeys = {
   /**
    * Key for chapter content (structured JSON)
    * NOTE: versioned (v4) includes provider to prevent stale data when switching providers.
-   * e.g., "bible:content:v4:aolab:BSB:GEN.1"
+   * v5: text carries its own spacing and poetry lines are split (see bibleModels.ts).
+   * e.g., "bible:content:v5:aolab:BSB:GEN.1"
    */
   chapterContent: (translation: string, chapterId: string, provider: string): string =>
-    `bible:content:v4:${provider}:${translation.toUpperCase()}:${chapterId}`,
+    `bible:content:v5:${provider}:${translation.toUpperCase()}:${chapterId}`,
 
   /**
    * Key for a passage by reference
    * NOTE: versioned (v4) includes provider to prevent stale data when switching providers.
-   * e.g., "bible:passage:v4:aolab:BSB:john 3:16"
+   * e.g., "bible:passage:v5:aolab:BSB:john 3:16"
    */
   passage: (translation: string, reference: string, provider: string): string =>
-    `bible:passage:v4:${provider}:${translation.toUpperCase()}:${reference.trim().toLowerCase()}`,
+    `bible:passage:v5:${provider}:${translation.toUpperCase()}:${reference.trim().toLowerCase()}`,
 
   /**
    * Key for verse of the day
