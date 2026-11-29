@@ -11,10 +11,10 @@ import {
   type BibleChapter,
   type BibleChapterContent,
   type BibleContentElement,
-  type BibleFootnote,
   type BibleInline,
 } from '@/core/models/bibleModels';
 import { type BibleProvider, BibleProviderError } from './types';
+import { tidyElements } from './tidyElements';
 import {
   API_BIBLE_TRANSLATION_IDS,
   SUPPORTED_TRANSLATIONS,
@@ -66,12 +66,11 @@ interface ApiBibleChapterContentResponse {
   };
 }
 
-// API.Bible JSON content structure (when using content-type=json)
-type ApiBibleContentItem =
-  | { name: 'para'; type: 'tag'; attrs: { style: string }; items: ApiBibleContentItem[] }
-  | { name: 'verse'; type: 'tag'; attrs: { number: string; style: string; sid: string }; items?: ApiBibleContentItem[] }
-  | { name: 'char'; type: 'tag'; attrs: { style: string }; items: ApiBibleContentItem[] }
-  | { text: string; type: 'text'; attrs?: { verseId?: string; verseOrgIds?: string[] } };
+// API.Bible JSON content structure (when using content-type=json).
+// Tags are `para`, `verse`, `char` and a few rarer ones (tables); `attrs.style` is the USFM marker.
+export type ApiBibleContentItem =
+  | { type: 'tag'; name: string; attrs?: { style?: string; number?: string }; items?: ApiBibleContentItem[] }
+  | { type: 'text'; text: string };
 
 // MARK: - Helper Functions
 
@@ -97,172 +96,124 @@ function determineTestament(bookId: string): 'OT' | 'NT' {
 
 // MARK: - Content Transformation
 
-/**
- * Extract text from API.Bible content items recursively.
- */
-function extractTextFromItems(items: ApiBibleContentItem[]): string {
-  let text = '';
-  for (const item of items) {
-    if ('text' in item) {
-      text += item.text;
-    } else if ('items' in item && item.items) {
-      text += extractTextFromItems(item.items);
-    }
-  }
-  return text;
-}
+type ParagraphKind =
+  | { kind: 'heading'; level: number }
+  | { kind: 'subtitle' }
+  | { kind: 'blank' }
+  | { kind: 'skip' }
+  | { kind: 'lines'; level: number }
+  | { kind: 'prose' };
 
-/**
- * Check if a paragraph style indicates poetry.
- */
-function isPoetryStyle(style: string): number | undefined {
-  // q, q1, q2, q3 = poetry with indent levels
-  if (style === 'q' || style === 'q1') return 1;
-  if (style === 'q2') return 2;
-  if (style === 'q3') return 3;
-  return undefined;
-}
-
-/**
- * Check if a char style indicates words of Jesus.
- */
-function isWordsOfJesus(style: string): boolean {
-  return style === 'wj';
-}
-
-/**
- * Transform API.Bible content items to canonical BibleInline elements.
- */
-function transformInlineContent(
-  items: ApiBibleContentItem[],
-  contextPoem?: number
-): BibleInline[] {
-  const result: BibleInline[] = [];
-
-  for (const item of items) {
-    if ('text' in item) {
-      const text = item.text.replace(/\s+/g, ' ');
-      if (text) {
-        if (contextPoem) {
-          result.push({ type: 'formatted_text', text, poem: contextPoem });
-        } else {
-          result.push({ type: 'text', text });
-        }
-      }
-    } else if (item.name === 'char') {
-      const text = extractTextFromItems(item.items || []).replace(/\s+/g, ' ');
-      if (text) {
-        if (isWordsOfJesus(item.attrs.style)) {
-          result.push({ type: 'formatted_text', text, wordsOfJesus: true, poem: contextPoem });
-        } else if (contextPoem) {
-          result.push({ type: 'formatted_text', text, poem: contextPoem });
-        } else {
-          result.push({ type: 'text', text });
-        }
-      }
-    } else if ('items' in item && item.items) {
-      result.push(...transformInlineContent(item.items, contextPoem));
-    }
-  }
-
-  return result;
+/** What a USFM paragraph marker means for layout. */
+function paragraphKind(style: string): ParagraphKind {
+  // Section headings, speaker labels (Song of Songs) and acrostic letters (Psalm 119).
+  if (/^(ms|s)\d?$/.test(style)) return { kind: 'heading', level: /^s[2-9]$/.test(style) ? 3 : 2 };
+  if (style === 'sp' || style === 'qa') return { kind: 'heading', level: 3 };
+  // Psalm titles and closing notes.
+  if (style === 'd' || style === 'qd') return { kind: 'subtitle' };
+  if (style === 'b' || /^sd\d?$/.test(style)) return { kind: 'blank' };
+  // Parallel-passage references and book titles are not Scripture text.
+  if (/^(r|mr|sr|mt|mte|cl|cd|cp)\d?$/.test(style)) return { kind: 'skip' };
+  // Poetry and list items: each paragraph is one line, indented by its level.
+  const lines = style.match(/^(?:q|qm|qr|qc|li|lim)(\d)?$/);
+  if (lines) return { kind: 'lines', level: lines[1] ? Number(lines[1]) : 1 };
+  return { kind: 'prose' };
 }
 
 /**
  * Transform API.Bible JSON content to canonical BibleContentElement array.
  */
-function transformContent(content: ApiBibleContentItem[]): {
-  elements: BibleContentElement[];
-  footnotes: BibleFootnote[];
-} {
+export function apiBibleContentToCanonical(content: ApiBibleContentItem[]): BibleContentElement[] {
   const elements: BibleContentElement[] = [];
-  const footnotes: BibleFootnote[] = [];
-  let currentVerseNumber = 0;
-  let currentVerseInline: BibleInline[] = [];
+  let verse = 0;
+  let inline: BibleInline[] = [];
 
-  function flushVerse() {
-    if (currentVerseNumber > 0 && currentVerseInline.length > 0) {
-      elements.push({
-        type: 'verse',
-        number: currentVerseNumber,
-        inline: currentVerseInline,
-      });
-      currentVerseInline = [];
-    }
-  }
+  const flushVerse = () => {
+    if (inline.length > 0) elements.push({ type: 'verse', number: verse, inline });
+    inline = [];
+  };
 
-  function processItems(items: ApiBibleContentItem[], contextPoem?: number) {
+  type Marks = { poem?: number; wordsOfJesus?: boolean; divineName?: boolean };
+
+  /** Text of `items` with its marks. A verse tag closes the verse in progress and starts the next. */
+  const collect = (items: ApiBibleContentItem[], marks: Marks, onText: (item: BibleInline) => void) => {
     for (const item of items) {
-      if ('text' in item) {
-        const text = item.text.replace(/\s+/g, ' ');
-        if (text && currentVerseNumber > 0) {
-          if (contextPoem) {
-            currentVerseInline.push({ type: 'formatted_text', text, poem: contextPoem });
-          } else {
-            currentVerseInline.push({ type: 'text', text });
-          }
-        }
+      if (item.type === 'text') {
+        // "Lord" in small capitals in print: the divine name.
+        const text = marks.divineName ? item.text.toUpperCase() : item.text;
+        onText(
+          marks.poem || marks.wordsOfJesus
+            ? {
+                type: 'formatted_text',
+                text,
+                ...(marks.poem && { poem: marks.poem }),
+                ...(marks.wordsOfJesus && { wordsOfJesus: true }),
+              }
+            : { type: 'text', text }
+        );
       } else if (item.name === 'verse') {
-        // Flush previous verse
+        // Its only child is the printed verse number.
         flushVerse();
-        // Start new verse - the verse number is in attrs, not in items
-        // items just contains the verse number text marker which we skip
-        currentVerseNumber = parseInt(item.attrs.number, 10) || 0;
-      } else if (item.name === 'para') {
-        const style = item.attrs.style;
-        const poem = isPoetryStyle(style);
-
-        // Check for section headings
-        if (style === 's' || style === 's1' || style === 's2') {
-          flushVerse();
-          const text = extractTextFromItems(item.items || []).trim();
-          if (text) {
-            const level = style === 's2' ? 3 : 2;
-            elements.push({
-              type: 'heading',
-              level,
-              inline: [{ type: 'text', text }],
-            });
-          }
-        } else if (style === 'd') {
-          // Hebrew subtitle (psalm inscription)
-          flushVerse();
-          const inline = transformInlineContent(item.items || []);
-          if (inline.length > 0) {
-            elements.push({ type: 'hebrew_subtitle', inline });
-          }
-        } else if (style === 'b') {
-          // Blank line / line break
-          flushVerse();
-          elements.push({ type: 'line_break' });
-        } else {
-          // Regular paragraph content
-          processItems(item.items || [], poem);
-        }
-      } else if (item.name === 'char') {
-        const text = extractTextFromItems(item.items || []).replace(/\s+/g, ' ');
-        if (text && currentVerseNumber > 0) {
-          if (isWordsOfJesus(item.attrs.style)) {
-            currentVerseInline.push({
-              type: 'formatted_text',
-              text,
-              wordsOfJesus: true,
-              poem: contextPoem,
-            });
-          } else if (contextPoem) {
-            currentVerseInline.push({ type: 'formatted_text', text, poem: contextPoem });
-          } else {
-            currentVerseInline.push({ type: 'text', text });
-          }
-        }
+        verse = Number.parseInt(item.attrs?.number ?? '', 10) || 0;
+      } else {
+        const style = item.name === 'char' ? item.attrs?.style : undefined;
+        collect(
+          item.items ?? [],
+          {
+            ...marks,
+            ...(style === 'wj' && { wordsOfJesus: true }),
+            ...(style === 'nd' && { divineName: true }),
+          },
+          onText
+        );
       }
     }
+  };
+
+  for (const item of content) {
+    const style = item.type === 'tag' && item.name === 'para' ? item.attrs?.style ?? 'p' : 'p';
+    const para = paragraphKind(style);
+    const items = item.type === 'tag' && item.name === 'para' ? item.items ?? [] : [item];
+
+    if (para.kind === 'skip') continue;
+
+    if (para.kind === 'blank') {
+      flushVerse();
+      elements.push({ type: 'line_break' });
+      continue;
+    }
+
+    if (para.kind === 'heading' || para.kind === 'subtitle') {
+      flushVerse();
+      const own: BibleInline[] = [];
+      collect(items, {}, (text) => own.push(text));
+      elements.push(
+        para.kind === 'heading'
+          ? { type: 'heading', level: para.level, inline: own }
+          : { type: 'hebrew_subtitle', inline: own }
+      );
+      continue;
+    }
+
+    if (para.kind === 'prose') {
+      // A new paragraph. A verse that runs on into it continues as a second element.
+      flushVerse();
+      elements.push({ type: 'line_break' });
+      collect(items, {}, (text) => {
+        if (verse > 0) inline.push(text);
+      });
+      continue;
+    }
+
+    // One line of poetry: a new line within its verse.
+    if (inline.length > 0) inline.push({ type: 'inline_line_break' });
+    collect(items, { poem: para.level }, (text) => {
+      if (verse > 0) inline.push(text);
+    });
   }
 
-  processItems(content);
   flushVerse();
-
-  return { elements, footnotes };
+  return tidyElements(elements);
 }
 
 // MARK: - API.Bible Provider Class
@@ -366,7 +317,7 @@ export class ApiBibleProvider implements BibleProvider {
       `/bibles/${encodeURIComponent(bibleId)}/chapters/${encodeURIComponent(normalizedChapterId)}?content-type=json&include-notes=false&include-titles=true&include-chapter-numbers=false&include-verse-numbers=true&include-verse-spans=false`
     );
 
-    const { elements, footnotes } = transformContent(response.data.content);
+    const elements = apiBibleContentToCanonical(response.data.content);
 
     const chapter: BibleChapter = {
       id: normalizedChapterId,
@@ -379,7 +330,8 @@ export class ApiBibleProvider implements BibleProvider {
       translation: normalizedTranslation,
       chapter,
       elements,
-      footnotes,
+      // Requested with include-notes=false.
+      footnotes: [],
     };
   }
 }

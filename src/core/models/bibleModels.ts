@@ -37,6 +37,17 @@ export interface BibleChapter {
 // =============================================================================
 // Canonical Structured Content Types
 // =============================================================================
+//
+// What every provider guarantees, so clients never have to guess at layout:
+// - Spacing: joining the `text` of a verse's items, as they are, gives the verse's text.
+//   Clients add no spaces of their own. A verse's text has no space at either end.
+// - Lines: `inline_line_break` starts a new line of poetry within a verse. The text before
+//   it ends with a space, so the plain join above still reads correctly. A line is
+//   indented by the `poem` level of its text (1 = flush, 2 = indented once); a line with
+//   no `poem` is prose, such as "And the man said:" before a song.
+// - Paragraphs: a `line_break` element separates paragraphs and stanzas. A verse that
+//   runs across one appears as two `verse` elements with the same number.
+// - Psalm titles are `hebrew_subtitle` elements, not part of verse 1.
 
 export type BibleInline =
   | { type: 'text'; text: string }
