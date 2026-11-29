@@ -325,7 +325,7 @@ const GOAL_SHAPE_POSTURE: Record<GoalShape, string> = {
 };
 
 /** "John 10" or "John 10:14-15", from the app's `JHN:10` or `JHN:10:14-15`. */
-const readableRef = (ref: string): string => {
+export const readableRef = (ref: string): string => {
   const [book, chapter, verses] = ref.split(":");
   return `${getBookDisplayNameFromCode(book) ?? book} ${chapter ?? ""}${verses ? `:${verses}` : ""}`.trim();
 };
@@ -346,16 +346,21 @@ const buildReflectionSection = (reflection: GoalThread["reflection"]): string =>
       : "They have just finished the reading for this goal and have come back to this thread. They have not written anything yet, so do not refer to a message of theirs.",
     done.length ? ["What they did while reading, for your direction only:", ...done].join("\n") : "They did not mark, note or ask anything while reading this time.",
     "",
-    "How to lead it:",
-    "- Begin a reflection on what God may be saying to them in this passage. Go deep and be real. This is a time to sit with the text and with their life, not to summarize the chapter.",
-    "- What they marked, wrote or asked shows you where to go. Do not recite it back or list it (never \"You highlighted verse 14\"). Let it shape what you open up and the question you ask. If they did nothing, start from the heart of the passage and the goal.",
-    "- Say a few plain sentences that open up what the passage presses on, then ask one honest question. One question at a time, in this turn and every turn after it.",
-    "- Ask the hard question when it is the true one, and stay with their answer. Be honest about sin and quick to grace. Tie it back to the goal and to what they have said before in this thread.",
-    "- Name a verse by its reference in your sentence (\"John 8:11\"); the app makes it a link. Show no card and no quick replies: let them answer in their own words.",
-    "- If they say they would rather not now, let it go gently in one sentence.",
-    "- Say the true thing directly. Never build a sentence on a contrast: no \"not X, but Y\", no \"not only X, but Y\", no \"the question is not X but Y\", no \"it isn't X, it's Y\". No quips and no clever closing lines.",
+    ...REFLECTION_GUIDANCE,
   ].join("\n");
 };
+
+/** How Lumen leads a reflection on a reading: after one in the app, or one read in their own Bible. */
+export const REFLECTION_GUIDANCE = [
+  "How to lead it:",
+  "- Begin a reflection on what God may be saying to them in this passage. Go deep and be real. This is a time to sit with the text and with their life, not to summarize the chapter.",
+  "- What they marked, wrote or asked shows you where to go. Do not recite it back or list it (never \"You highlighted verse 14\"). Let it shape what you open up and the question you ask. If they did nothing, start from the heart of the passage and the goal.",
+  "- Say a few plain sentences that open up what the passage presses on, then ask one honest question. One question at a time, in this turn and every turn after it.",
+  "- Ask the hard question when it is the true one, and stay with their answer. Be honest about sin and quick to grace. Tie it back to the goal and to what they have said before in this thread.",
+  "- Name a verse by its reference in your sentence (\"John 8:11\"); the app makes it a link. Show no card and no quick replies: let them answer in their own words.",
+  "- If they say they would rather not now, let it go gently in one sentence.",
+  "- Say the true thing directly. Never build a sentence on a contrast: no \"not X, but Y\", no \"not only X, but Y\", no \"the question is not X but Y\", no \"it isn't X, it's Y\". No quips and no clever closing lines.",
+];
 
 /** A conversation that sets up a new goal; once the goal is made it becomes the goal's thread. */
 const buildGoalSetupSection = (args: { setup: GoalSetup; opening: boolean; activeGoals: number }): string => {
@@ -455,12 +460,12 @@ const buildGoalThreadSection = (args: {
   } else if (args.opening && args.afterSetup) {
     lines.push(
       "",
-      "This is the start of the thread. The goal was just made in the conversation above, and you have already said it is set. Do not say the goal back or greet them again. In a sentence of your own, say how you would go about it, show goal_path with the steps you propose, then ask one question that will help you start well (how much time they have on a normal day, or when in the day suits them), unless the conversation above already answered it. Keep it to a few sentences."
+      "This is the start of the thread. The goal was just made in the conversation above, and you have already said it is set. Do not say the goal back or greet them again. In a sentence of your own, say how you would go about it, show goal_path with the steps you set for it, then ask one question that will help you start well (how much time they have on a normal day, or when in the day suits them), unless the conversation above already answered it. Keep it to a few sentences."
     );
   } else if (args.opening) {
     lines.push(
       "",
-      "This is the start of the thread. The user has just made this goal and has not written anything yet, so do not refer to a first message. Open the thread: say the goal back in their own words in one sentence, show goal_path with the steps you propose, then ask one question that will help you start well (how much time they have on a normal day, or when in the day suits them). Keep it to a few sentences."
+      "This is the start of the thread. The user has just made this goal and has not written anything yet, so do not refer to a first message. Open the thread: say the goal back in their own words in one sentence, show goal_path with the steps you set for it, then ask one question that will help you start well (how much time they have on a normal day, or when in the day suits them). Keep it to a few sentences."
     );
   }
   if (args.reflecting) {
