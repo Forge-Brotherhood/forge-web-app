@@ -90,7 +90,7 @@ test("a production token is sent once, with Apple's headers, a valid provider to
     v: "1",
     keyId: "k1",
     sealed: "c2VhbGVk",
-    aps: { alert: { title: "Lumen", body: "Lumen has something for you" }, sound: "default", badge: 1, "mutable-content": 1 },
+    aps: { alert: { title: "Lumen", body: "Lumen has something for you" }, sound: "default", "mutable-content": 1 },
   });
 });
 
