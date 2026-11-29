@@ -15,6 +15,7 @@ import {
   type GoalReading,
   type GoalShape,
 } from "@/lib/goals/goalTypes";
+import { STUDY_NOTE_SOURCE, checkFamilyTree, checkTimeline, tableProblem } from "@/lib/guide/studyCards";
 
 /**
  * Inline UI blocks for the Bible guide ("adaptive UI").
@@ -43,6 +44,9 @@ export const GUIDE_BLOCK_KINDS = [
   "recap_card",
   "milestone_card",
   "note_recall",
+  "timeline",
+  "family_tree",
+  "table",
 ] as const;
 export type GuideBlockKind = (typeof GUIDE_BLOCK_KINDS)[number];
 
@@ -89,7 +93,7 @@ const TRANSLATION_INFO: Record<string, { name: string; approach: string; dynamic
 const COMPARE_PREFERENCE = ["NLT", "KJV", "BSB", "WEB", "ASV"];
 
 /** A tappable reference inside a card. */
-type RefLink = {
+export type RefLink = {
   ref_key: string;
   book_id: string;
   chapter: number;
@@ -319,6 +323,65 @@ export type GuideBlock =
       /** The user's own words, copied unchanged from the brief. The app finds the note by it. */
       excerpt: string;
       activityId?: string;
+    }
+  /**
+   * Study cards. The model gives the content; the server sorts, labels the dates, checks the tree,
+   * picks the layout and writes the source line and reading marks (see studyCards.ts).
+   */
+  | {
+      id: string;
+      kind: "timeline";
+      v: 1;
+      fallback_text: string;
+      title: string;
+      /** Every event has a year (sorted ascending) or none does (the model's order kept). */
+      dated: boolean;
+      source: string;
+      events: Array<{
+        label: string;
+        year?: number;
+        date_label?: string;
+        approximate: boolean;
+        /** The event's link is in the chapter open in the reader. */
+        reading: boolean;
+        link?: RefLink;
+      }>;
+      eras: Array<{ name: string; from_year: number }>;
+      people: Array<{ name: string; from_year: number; to_year: number; approximate: boolean }>;
+    }
+  | {
+      id: string;
+      kind: "family_tree";
+      v: 1;
+      fallback_text: string;
+      title: string;
+      layout: "line" | "tree";
+      focus?: string;
+      source: string;
+      people: Array<{
+        id: string;
+        name: string;
+        parents: string[];
+        /** Always symmetric. */
+        spouses: string[];
+        /** A concubine or servant-wife. */
+        secondary: boolean;
+        note?: string;
+        reading: boolean;
+        link?: RefLink;
+      }>;
+    }
+  | {
+      id: string;
+      kind: "table";
+      v: 1;
+      fallback_text: string;
+      title: string;
+      source: string;
+      /** The first header may be empty, over a column of row labels. */
+      columns: string[];
+      /** Each row has exactly one cell per column; `section` starts a new heading at that row. */
+      rows: Array<{ section?: string; cells: string[] }>;
     };
 
 /** Keep only kinds this server knows; unknown kinds from newer clients are ignored. */
@@ -334,6 +397,18 @@ const optionalText = (max: number) =>
     .max(max)
     .nullish()
     .transform((v) => (v ? v : undefined));
+
+/** A year on a timeline: negative for BC. There is no year 0. */
+const studyYear = z
+  .number()
+  .int()
+  .refine((y) => y !== 0, "there is no year 0; use -1 for 1 BC or 1 for AD 1");
+/** A person's id in a family tree, e.g. jacob. */
+const treeId = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9-]{1,24}$/, "ids are 1 to 24 lowercase letters, digits or hyphens");
 
 const showBlockArgsSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -456,6 +531,65 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
     goalId: z.string().trim().min(1).max(128),
     excerpt: z.string().trim().min(1).max(240),
   }),
+  z.object({
+    kind: z.literal("timeline"),
+    title: z.string().trim().min(1).max(60),
+    events: z
+      .array(
+        z.object({
+          label: z.string().trim().min(1).max(48),
+          year: studyYear.nullish(),
+          approximate: z.boolean().nullish(),
+          ref_key: optionalText(30),
+        })
+      )
+      .min(2)
+      .max(12),
+    eras: z
+      .array(z.object({ name: z.string().trim().min(1).max(24), from_year: studyYear }))
+      .max(5)
+      .nullish(),
+    people: z
+      .array(
+        z
+          .object({ name: z.string().trim().min(1).max(24), from_year: studyYear, to_year: studyYear, approximate: z.boolean().nullish() })
+          .refine((p) => p.from_year <= p.to_year, "from_year must not be after to_year")
+      )
+      .max(8)
+      .nullish(),
+  }),
+  z.object({
+    kind: z.literal("family_tree"),
+    title: z.string().trim().min(1).max(60),
+    people: z
+      .array(
+        z.object({
+          id: treeId,
+          name: z.string().trim().min(1).max(24),
+          parents: z.array(treeId).max(2).nullish(),
+          spouses: z.array(treeId).max(8).nullish(),
+          secondary: z.boolean().nullish(),
+          note: optionalText(40),
+          ref_key: optionalText(30),
+        })
+      )
+      .min(2)
+      .max(30),
+    focus: optionalText(24).transform((v) => v?.toLowerCase()),
+  }),
+  z.object({
+    kind: z.literal("table"),
+    title: z.string().trim().min(1).max(60),
+    columns: z
+      .array(z.string().trim().max(24))
+      .min(2)
+      .max(6)
+      .refine((c) => c.slice(1).every(Boolean), "only the first column header may be empty"),
+    rows: z
+      .array(z.object({ cells: z.array(z.string().trim().max(80)), section: optionalText(20) }))
+      .min(1)
+      .max(14),
+  }),
 ]);
 
 /** quick_replies always ends the reply, so the model need not be asked to continue after it. */
@@ -490,7 +624,7 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
       title: {
         type: "string",
         description:
-          "context_callout (required, under 60 characters) or prayer_card, cross_refs, map_card (optional): a short title. goal_proposal (required, under 120 characters): the goal in the user's own words. journal_card (required, under 80 characters): the entry's title, in the user's voice.",
+          "context_callout (required, under 60 characters) or prayer_card, cross_refs, map_card (optional): a short title. goal_proposal (required, under 120 characters): the goal in the user's own words. journal_card (required, under 80 characters): the entry's title, in the user's voice. timeline, family_tree and table (required, under 60 characters): what the card shows, e.g. Exile and return, Abraham to Jacob, The four Gospels.",
       },
       goalId: { type: "string", description: "goal_path, goal_progress, reading_card and prompt_card only: the id of the goal, from the goals list. journal_card, optional: the goal it belongs to (see journal_card)." },
       prompt: { type: "string", description: "prompt_card only: the one question for the user to write on, 10 to 280 characters, in your own plain words." },
@@ -565,6 +699,72 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
           "quick_replies only: 2 to 4 distinct short answers to your closing question, written as the user would say them (first person, under 8 words each).",
         items: { type: "string" },
       },
+      events: {
+        type: "array",
+        description:
+          "timeline only: 2 to 12 events in the order they happened. Give every event a year or none of them.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "What happened, under 48 characters, e.g. Cyrus lets the exiles go home." },
+            year: { type: "integer", description: "Optional: the year, negative for BC (-538 is 538 BC). There is no year 0." },
+            approximate: { type: "boolean", description: "Optional: true when the date is debated or known only roughly." },
+            ref_key: { type: "string", description: "Optional: where the Bible tells it, BOOK:CHAPTER or BOOK:CHAPTER:VERSE-VERSE, e.g. EZR:1:1-4." },
+          },
+          required: ["label"],
+        },
+      },
+      eras: {
+        type: "array",
+        description: "timeline only, optional, dated timelines only: up to 5 empires or periods the events cross, each with the year it began.",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "Under 24 characters, e.g. Babylon, Persia." },
+            from_year: { type: "integer", description: "The year it began, negative for BC." },
+          },
+          required: ["name", "from_year"],
+        },
+      },
+      people: {
+        type: "array",
+        description:
+          "timeline (optional, dated timelines only): up to 8 people with the years they lived or were active, as lanes beside the events; give name, from_year, to_year and approximate. family_tree (required): 2 to 30 people; give id, name, parents, spouses, and secondary, note and ref_key where they apply.",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "The person's name, under 24 characters." },
+            from_year: { type: "integer", description: "timeline only: the first year, negative for BC." },
+            to_year: { type: "integer", description: "timeline only: the last year, negative for BC." },
+            approximate: { type: "boolean", description: "timeline only: true when the years are debated or rough." },
+            id: { type: "string", description: "family_tree only: a short unique id of lowercase letters, digits and hyphens, e.g. jacob." },
+            parents: { type: "array", items: { type: "string" }, description: "family_tree only: the ids of up to 2 parents shown in this tree." },
+            spouses: { type: "array", items: { type: "string" }, description: "family_tree only: the ids of their wives or husbands shown in this tree." },
+            secondary: { type: "boolean", description: "family_tree only: true for a concubine or servant-wife." },
+            note: { type: "string", description: "family_tree only, optional: under 40 characters, e.g. Sarah's servant." },
+            ref_key: { type: "string", description: "family_tree only, optional: a verse that names them or tells their key moment, e.g. GEN:25:26." },
+          },
+          required: ["name"],
+        },
+      },
+      focus: { type: "string", description: "family_tree only, optional: the id of the person the question is about." },
+      columns: {
+        type: "array",
+        description: "table only: 2 to 6 column headers, each under 24 characters. The first may be empty when the first column holds row labels.",
+        items: { type: "string" },
+      },
+      rows: {
+        type: "array",
+        description: "table only: 1 to 14 rows.",
+        items: {
+          type: "object",
+          properties: {
+            cells: { type: "array", items: { type: "string" }, description: "Exactly one cell per column, each a short phrase under 80 characters." },
+            section: { type: "string", description: "Optional: a heading under 20 characters that starts a group at this row, e.g. Spring." },
+          },
+          required: ["cells"],
+        },
+      },
       items: {
         type: "array",
         description: "cross_refs only: 2 to 6 related passages.",
@@ -614,6 +814,12 @@ export const buildUiBlocksSystemPrompt = (kinds: GuideBlockKind[], passage: Pass
     recap_card: "- recap_card: only the heartbeat posts this, from the user's brief. Never use it in a conversation.",
     milestone_card: "- milestone_card: only the heartbeat posts this, from the user's brief. Never use it in a conversation.",
     note_recall: "- note_recall: only the heartbeat posts this, from the user's brief. Never use it in a conversation.",
+    timeline:
+      "- timeline: when the order of events or their dates matter to the answer (a reign, the exile and return, Paul's journeys, the last week of Jesus' life). Give a title and 2 to 12 events, each a short label with its ref_key where you can. Give every event a year (negative for BC) or, when only the order is known, none of them. Set approximate on every date scholars debate or know only roughly; most dates before the kings are approximate. On a dated timeline you may add up to 5 eras (empires or periods, with the year each began) and up to 8 people with the years they lived. The app sorts the events and writes the dates. Do not list the events or dates in your prose as well.",
+    family_tree:
+      "- family_tree: when how people are related matters to the answer (how Jacob is related to Abraham, who Ruth's great-grandson was, the Herods), and whenever the user asks about a genealogy or a list of names, even when they ask why it is there (why Ruth ends with names, why Matthew begins with them): show that line as a family_tree and explain its point in your prose. Give a title and 2 to 30 people, each with a short id, their name, their parents (up to 2 ids) and spouses (ids) as the Bible states them; mark a concubine or servant-wife as secondary with a short note such as Sarah's servant. Add a ref_key for a person where a verse names them or tells their key moment, and give focus as the id of the person the question is about. Include only people the Bible names and relationships it states; never invent a person, a name or a link, and leave out people who do not help the answer. Keep a branching family to at most 8 generations. For a genealogy such as Ruth 4 or Matthew 1, give one person per generation with their parent, plus a wife only where the text names her. Do not walk through the family in your prose as well.",
+    table:
+      "- table: only to compare two or more things across two or more qualities (the four Gospels, the feasts of Leviticus 23, the kings of Judah and Israel). Never for a plain list of items or steps; use prose for that. Give a title, columns (2 to 6 headers; the first may be empty when it holds row labels) and 1 to 14 rows with exactly one short cell per column; add section to a row to start a group. Two columns make a fact sheet of labels and values. Write verse references in cells as plain text (Leviticus 23:5), never quoted Scripture. Do not repeat the table in your prose; say in a sentence what to notice.",
   };
   const placesList = kinds.includes("map_card") ? describePassagePlaces(passage) : "";
   const routesList = kinds.includes("map_card") ? describeRoutes(passage) : "";
@@ -694,7 +900,8 @@ export const pendingBlockLabel = (
 ): { kind: GuideBlockKind; reference: string | null } | null => {
   const kind = partialArgs.match(/"kind"\s*:\s*"([a-z_]+)"/)?.[1] as GuideBlockKind | undefined;
   if (!kind || kind === "quick_replies" || !allowedKinds.includes(kind)) return null;
-  const refKey = partialArgs.match(/"ref_key"\s*:\s*"([^"]+)"/)?.[1];
+  // Timeline events and family-tree people carry their own ref_key; none is the card's.
+  const refKey = kind === "timeline" || kind === "family_tree" ? undefined : partialArgs.match(/"ref_key"\s*:\s*"([^"]+)"/)?.[1];
   const ref = refKey ? parseRefKey(refKey) : null;
   return { kind, reference: ref ? displayReference(ref) : null };
 };
@@ -723,7 +930,7 @@ const inlineToText = (inline: BibleInline[]): string =>
 const truncate = (text: string, maxLen: number): string =>
   text.length > maxLen ? `${text.slice(0, Math.max(0, maxLen - 1))}…` : text;
 
-const toRefLink = (refKey: string | undefined): RefLink | undefined => {
+export const toRefLink = (refKey: string | undefined): RefLink | undefined => {
   const ref = refKey ? parseRefKey(refKey) : null;
   if (!ref) return undefined;
   return {
@@ -976,6 +1183,74 @@ export async function resolveShowBlockCall(args: {
         goalId: input.goalId,
         note: input.note,
         fallback_text: truncate(`Where this goal stands.${input.note ? ` ${input.note}` : ""}`, 2000),
+      },
+    };
+  }
+
+  if (input.kind === "timeline") {
+    // An unreadable reference drops the link and keeps the event.
+    const events = input.events.map(({ ref_key, ...e }) => ({ ...e, link: toRefLink(ref_key) }));
+    const checked = checkTimeline({ events, eras: input.eras, people: input.people }, args.passage);
+    if (!checked.ok) return checked;
+    const t = checked.value;
+    const lines = t.events.map((e) => `${e.date_label ? `${e.date_label}: ` : "- "}${e.label}${e.link ? ` (${e.link.reference})` : ""}`);
+    return {
+      ok: true,
+      block: {
+        id: args.blockId,
+        kind: "timeline",
+        v: 1,
+        title: input.title,
+        ...t,
+        fallback_text: truncate([`Timeline: ${input.title}`, ...lines, `(${t.source})`].join("\n"), 2000),
+      },
+    };
+  }
+
+  if (input.kind === "family_tree") {
+    const people = input.people.map(({ ref_key, ...p }) => ({ ...p, link: toRefLink(ref_key) }));
+    const checked = checkFamilyTree({ people, focus: input.focus }, args.passage);
+    if (!checked.ok) return checked;
+    const tree = checked.value;
+    const names = new Map(tree.people.map((p) => [p.id, p.name]));
+    const list = (ids: string[]) => ids.map((id) => names.get(id)).join(" and ");
+    const lines = tree.people.map(
+      (p) =>
+        `${p.name}${p.note ? ` (${p.note})` : ""}${p.parents.length ? `, child of ${list(p.parents)}` : ""}` +
+        `${p.spouses.length ? `, married to ${list(p.spouses)}` : ""}${p.link ? ` (${p.link.reference})` : ""}`
+    );
+    return {
+      ok: true,
+      block: {
+        id: args.blockId,
+        kind: "family_tree",
+        v: 1,
+        title: input.title,
+        ...tree,
+        fallback_text: truncate([`Family tree: ${input.title}`, ...lines, `(${tree.source})`].join("\n"), 2000),
+      },
+    };
+  }
+
+  if (input.kind === "table") {
+    const problem = tableProblem(input.columns, input.rows);
+    if (problem) return { ok: false, reason: problem };
+    const rows = input.rows.map((r) => ({ ...(r.section ? { section: r.section } : {}), cells: r.cells }));
+    const lines = rows.flatMap((r) => {
+      const values = r.cells.slice(1).map((cell, i) => (input.columns.length === 2 ? cell : `${input.columns[i + 1]}: ${cell}`));
+      return [...(r.section ? [`${r.section}:`] : []), `${r.cells[0]} — ${values.join("; ")}`];
+    });
+    return {
+      ok: true,
+      block: {
+        id: args.blockId,
+        kind: "table",
+        v: 1,
+        title: input.title,
+        source: STUDY_NOTE_SOURCE,
+        columns: input.columns,
+        rows,
+        fallback_text: truncate([`Table: ${input.title}`, ...lines, `(${STUDY_NOTE_SOURCE})`].join("\n"), 2000),
       },
     };
   }
@@ -1239,6 +1514,9 @@ export const blockReferences = (blocks: GuideBlock[]): Set<string> => {
     if (b.kind === "compare_translations") refs.add(b.reference);
     if (b.kind === "word_study") b.related.forEach((r) => refs.add(r.reference));
     if ((b.kind === "word_study" || b.kind === "context_callout") && b.anchor) refs.add(b.anchor.reference);
+    if (b.kind === "timeline" || b.kind === "family_tree") {
+      for (const item of b.kind === "timeline" ? b.events : b.people) if (item.link) refs.add(item.link.reference);
+    }
   }
   return refs;
 };

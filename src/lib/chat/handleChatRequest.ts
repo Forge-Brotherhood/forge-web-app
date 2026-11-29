@@ -18,7 +18,7 @@ import {
   type NotificationSettingsEvent,
 } from "@/lib/chat/tools/notificationTools";
 import type { ContextToolCall } from "@/lib/openai/responsesClient";
-import { extractUiActionsDeterministic, type AIAction } from "@/lib/openai/structuredActions";
+import { addTableVerseActions, extractUiActionsDeterministic, type AIAction } from "@/lib/openai/structuredActions";
 import {
   GOAL_THREAD_REFLECT_MESSAGE,
   buildChatContextBundle,
@@ -354,8 +354,9 @@ export async function handleChatRequest(args: {
               );
         // Honored only when it is a card the model may show in this reply.
         const requestedKind = modelBlockKinds.find((k) => k === args.input.requestedBlock);
+        // Also gives the open chapter, for the "You're reading" marks on timelines and family trees.
         const passagePlaces =
-          blockKinds.includes("map_card") && entrypoint === "bible_reader"
+          blockKinds.some((k) => k === "map_card" || k === "timeline" || k === "family_tree") && entrypoint === "bible_reader"
             ? await getPassagePlaces(args.input.verseReference, args.input.selectionState).catch(() => null)
             : null;
         markStage("places");
@@ -554,10 +555,15 @@ export async function handleChatRequest(args: {
 
         // Drop verse chips for references a block already shows.
         const shownReferences = blockReferences(blocks);
-        const actions: AIAction[] = extractUiActionsDeterministic({
-          answerText: turnText,
-          verseReference: args.input.verseReference,
-        }).filter((a) => !(a.params.reference && shownReferences.has(a.params.reference)));
+        // References in table cells get actions too, so the app can link them inside the table.
+        const actions: AIAction[] = addTableVerseActions(
+          extractUiActionsDeterministic({
+            answerText: turnText,
+            verseReference: args.input.verseReference,
+          }).filter((a) => !(a.params.reference && shownReferences.has(a.params.reference))),
+          blocks.flatMap((b) => (b.kind === "table" ? [b] : [])),
+          args.input.verseReference
+        );
 
         const lowerText = turnText.toLowerCase();
 
