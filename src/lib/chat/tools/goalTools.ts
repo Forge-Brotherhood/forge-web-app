@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getBookDisplayNameFromCode } from "@/lib/bible/bookCodes";
-import type { ContextGoal } from "@/lib/chat/chatContextBundle";
+import { REFLECTION_GUIDANCE, readableRef, type ContextGoal } from "@/lib/chat/chatContextBundle";
 import { looksInstructional, looksSensitive } from "@/lib/chat/tools/contextTools";
 import {
   GOAL_CATEGORIES,
@@ -317,7 +317,7 @@ export function createGoalToolRunner(args: {
     const ref = input.kind === "reading" && input.ref ? parseChapterRef(input.ref) : undefined;
     if (input.kind === "reading" && input.ref && !ref) return refuse("invalid_ref");
 
-    return accept({
+    const logged = accept({
       action: "log_progress",
       goalId: input.goalId,
       entry: {
@@ -327,6 +327,15 @@ export function createGoalToolRunner(args: {
         date: input.date,
       },
     });
+    // A reading done in their own Bible, today or yesterday, is reflected on as one read in the app is.
+    if (!ref || input.date < addDays(args.today, -1)) return logged;
+    const reflect = [
+      `They read ${readableRef(ref)} in their own Bible, and it is now marked as read on the goal. In this same reply, say so in a few words, then begin a reflection on it.`,
+      "They did not mark, note or ask anything in the app while reading, so start from the heart of the passage, the goal, and what they have said in this conversation.",
+      "",
+      ...REFLECTION_GUIDANCE,
+    ].join("\n");
+    return { ...logged, output: JSON.stringify({ ok: true, reflect }) };
   };
 
   return (call) => {
@@ -509,7 +518,7 @@ export const buildGoalTools = (): ResponsesTool[] => [
     type: "function",
     name: "log_progress",
     description:
-      "Record something the user tells you they did toward one of their goals that the app could not see, such as reading on paper. Never record something you assumed.",
+      "Record something the user tells you they did toward one of their goals that the app could not see, such as reading in their own Bible. A reading counts toward the goal's plan like one read in the app; a recent one answers with reflect, what to do next. Never record something you assumed.",
     parameters: {
       type: "object",
       additionalProperties: false,

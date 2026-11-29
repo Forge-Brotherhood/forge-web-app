@@ -632,3 +632,16 @@ test("update_goal passes a reading plan's anchor and Lumen's call on it to the a
   // A pause next to a plan call is the model's own addition, so it is left out.
   assert.equal(runCurrent({ plan: "undo", status: "paused" }).statusIgnored, true);
 });
+
+test("a reading done in their own Bible is logged and answered with a reflection to begin", () => {
+  const logged = run("log_progress", { goalId: "g1", kind: "reading", ref: "jhn:8", date: today });
+  assert.deepEqual((logged.event as { entry: object }).entry, { kind: "reading", ref: "JHN:8", date: today });
+  const reflect = (JSON.parse(logged.output) as { reflect?: string }).reflect ?? "";
+  assert.match(reflect, /John 8 in their own Bible/);
+  assert.match(reflect, /How to lead it/);
+  // Yesterday's still is; an older one, practice, or no chapters is only logged.
+  assert.ok(JSON.parse(run("log_progress", { goalId: "g1", kind: "reading", ref: "JHN:8", date: "2026-11-22" }).output).reflect);
+  assert.equal(JSON.parse(run("log_progress", { goalId: "g1", kind: "reading", ref: "JHN:8", date: "2026-11-20" }).output).reflect, undefined);
+  assert.equal(JSON.parse(run("log_progress", { goalId: "g1", kind: "practice", date: today }).output).reflect, undefined);
+  assert.equal(JSON.parse(run("log_progress", { goalId: "g1", kind: "checkin", note: "Read on paper", date: today }).output).reflect, undefined);
+});
