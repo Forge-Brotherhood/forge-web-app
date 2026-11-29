@@ -155,6 +155,12 @@ const findBookVerseRefs = (text: string): string[] => {
   return matches.map((m) => m.trim());
 };
 
+// Book + chapter with no verse, e.g. "Psalm 121".
+const findChapterRefs = (text: string): string[] => {
+  const re = new RegExp(`\\b(?:${BOOK_ALT})\\.?\\s+\\d{1,3}\\b(?!\\s*:)`, "gi");
+  return (text.match(re) ?? []).map((m) => m.trim());
+};
+
 // A sentence ends somewhere in the text between two references.
 const SENTENCE_BREAK = /[.!?]["')\]]*\s+[A-Z]|\n/;
 
@@ -282,10 +288,7 @@ export const extractUiActionsDeterministic = (args: {
 
   const refs = [...findBookVerseRefs(answer)];
   const bareRefs = findBareChapterVerseRefs(answer, context ? { bookId: context.bookId } : null);
-  const chapterRefs = (() => {
-    const re = new RegExp(`\\b(?:${BOOK_ALT})\\.?\\s+\\d{1,3}\\b(?!\\s*:)`, "gi");
-    return (answer.match(re) ?? []).map((m) => m.trim());
-  })();
+  const chapterRefs = findChapterRefs(answer);
 
   return uniqueByKey(
     [
@@ -308,4 +311,57 @@ export const extractUiActionsDeterministic = (args: {
   ).slice(0, 15);
 };
 
+type TableText = { title: string; columns: string[]; rows: Array<{ cells: string[] }> };
 
+/**
+ * Where a table's short references ("23:5") belong: the one book its title names, else the one book
+ * its cells and headers name. A table that names no book borrows the open book, but only for its
+ * open chapter (reading Exodus 12, "23:5" stays unlinked). Null when that is ambiguous, so short
+ * references are left unlinked.
+ */
+const tableContext = (table: TableText, verseReference?: string): { bookId: string; onlyChapter?: number } | null => {
+  const books = (texts: string[]) =>
+    new Set(
+      texts.flatMap((t) => [
+        ...findBookVerseRefs(t).map((r) => parseVerseRef(r)?.bookId),
+        ...findChapterRefs(t).map((r) => parseChapterRef(r)?.bookId),
+      ]).filter((b): b is string => Boolean(b))
+    );
+  const inTitle = books([table.title]);
+  const named = inTitle.size ? inTitle : books([...table.columns, ...table.rows.flatMap((r) => r.cells)]);
+  if (named.size === 1) return { bookId: [...named][0] };
+  if (named.size > 1) return null;
+  const open = verseReference?.trim() ? parseChapterRef(verseReference.trim().split(":")[0]) : null;
+  return open ? { bookId: open.bookId, onlyChapter: open.chapter } : null;
+};
+
+/**
+ * Adds a NAVIGATE_TO_VERSE action for each reference in the tables' cells, with `mention` as the
+ * cell writes it and `scope: "table"`, so the app links it inside the table only. Its id is the
+ * reference's id plus ":table:" and the mention, so it never collides with the answer's own action
+ * for the same reference, and each wording a table uses keeps its own action.
+ */
+export const addTableVerseActions = (actions: AIAction[], tables: TableText[], verseReference?: string): AIAction[] => {
+  const fromTables = tables.flatMap((table) => {
+    const context = tableContext(table, verseReference);
+    return table.rows
+      .flatMap((r) => r.cells)
+      .flatMap((cell) => [
+        ...findBookVerseRefs(cell).map((r) => ({ ref: parseVerseRef(r) as ParsedVerseRef | ParsedChapterRef | null, mention: r })),
+        // A table that names no book has no book in any cell, so every short reference here borrowed the open book.
+        ...findBareChapterVerseRefs(cell, context).filter((x) => context?.onlyChapter === undefined || x.ref.chapter === context.onlyChapter),
+        ...findChapterRefs(cell).map((r) => ({ ref: parseChapterRef(r), mention: r })),
+      ])
+      .flatMap(({ ref, mention }) => {
+        if (!ref) return [];
+        const action = makeNavigateToVerseAction(
+          "verseStart" in ref ? toVerseReferenceString(ref) : toChapterReferenceString(ref),
+          0.95,
+          ref.bookId,
+          mention
+        );
+        return [{ ...action, id: `${action.id}:table:${mention}`, params: { ...action.params, scope: "table" } }];
+      });
+  });
+  return uniqueByKey([...actions, ...fromTables], (a) => a.id);
+};
