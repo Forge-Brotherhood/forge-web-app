@@ -90,6 +90,7 @@ function providerToken(teamId: string, host: ApnsHost, now = Date.now()): string
 /**
  * The JSON Apple delivers. Data fields sit at the top level, where the app reads them from
  * `userInfo`; `mutable-content` lets the notification service extension change the alert.
+ * No `badge`: what is unread is private, so the phone counts it and sets the number itself.
  */
 export function apnsBody(payload: PushPayload): string {
   return JSON.stringify({
@@ -98,7 +99,6 @@ export function apnsBody(payload: PushPayload): string {
     aps: {
       alert: { title: payload.title, body: payload.body },
       sound: "default",
-      badge: 1,
       "mutable-content": 1,
     },
   });
