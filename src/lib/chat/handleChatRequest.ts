@@ -11,6 +11,13 @@ import {
 } from "@/lib/chat/tools/contextTools";
 import { ACTIVITY_TOOL_NAMES, buildActivityTools, createActivityToolRunner, type ActivityEvent } from "@/lib/chat/tools/activityTools";
 import { GOAL_TOOL_NAMES, buildGoalTools, createGoalToolRunner, type GoalEvent, type GoalToolResult } from "@/lib/chat/tools/goalTools";
+import { CHURCH_TOOL_NAMES, PREVIEW_CHURCH, buildChurchTools, buildLookUpChurchTool, createChurchToolRunner, findChurchResults, type ChurchEvent } from "@/lib/chat/tools/churchTools";
+import { previewChurch, type PreviewDeps } from "@/lib/church/preview";
+import { findKnownChurch } from "@/lib/church/churchStore";
+import { serverReaderDeps } from "@/lib/church/refresh";
+import { LOOK_UP_CHURCH, churchHeadline, lookUpChurch, type ChurchChatStore, type ChurchForChat, type HandedOut } from "@/lib/church/chatChurch";
+import { prismaChurchChatStore } from "@/lib/church/churchStore";
+import { appNow } from "@/lib/devClock";
 import {
   NOTIFICATION_TOOL_NAMES,
   buildNotificationTools,
@@ -23,6 +30,7 @@ import {
   GOAL_THREAD_REFLECT_MESSAGE,
   buildChatContextBundle,
   chatContextSchema,
+  generalThreadSchema,
   goalSetupSchema,
   goalThreadSchema,
   type ChatEntrypoint,
@@ -68,6 +76,8 @@ type SSEEvent =
   | ({ type: "activity" } & ActivityEvent)
   /** The user asked to change their notifications; the app applies it. Nothing is stored here. */
   | { type: "notification_settings"; changes: NotificationSettingsEvent }
+  /** The user's home church changed; the app applies it to their own record. Nothing is stored here. */
+  | ({ type: "church" } & ChurchEvent)
   /**
    * `items` is what this request added to the conversation; the app appends them to its history.
    * With `pendingToolCalls` the reply is unfinished: the app answers the calls from the user's
@@ -93,11 +103,13 @@ export const chatRequestFields = {
   goalThread: goalThreadSchema.optional(),
   /** Set while the conversation is setting up a new goal, until the goal is made. */
   goalSetup: goalSetupSchema.optional(),
+  /** Set when the request comes from the general conversation with Lumen. */
+  generalThread: generalThreadSchema.optional(),
   verseText: z.string().min(1).max(8000).optional(),
   selectionState: z.enum(["selected", "visible"]).optional(),
   includeSuggestedQuestions: z.boolean().optional(),
   // Inline UI block kinds the client can render.
-  uiBlocks: z.array(z.string().max(40)).max(20).optional(),
+  uiBlocks: z.array(z.string().max(40)).max(40).optional(),
   /** The card the user asked to see, by tapping its example in Lumen's menu. */
   requestedBlock: z.string().max(40).optional(),
 };
@@ -211,6 +223,7 @@ export type HandleChatInput = {
   includeSuggestedQuestions?: boolean;
   goalThread?: z.infer<typeof goalThreadSchema>;
   goalSetup?: z.infer<typeof goalSetupSchema>;
+  generalThread?: z.infer<typeof generalThreadSchema>;
   /** Inline UI block kinds the client can render. */
   uiBlocks?: string[];
   /** The card the user asked to see, by tapping its example in Lumen's menu. */
@@ -224,6 +237,10 @@ export async function handleChatRequest(args: {
   surface: ChatSurface;
   input: HandleChatInput;
   force?: { entrypoint?: ChatEntrypoint; mode?: ChatMode };
+  /** Where the person's church is loaded from; tests and evals pass their own. */
+  churchStore?: ChurchChatStore;
+  /** How preview_church reads a church; tests and evals pass their own. */
+  previewDeps?: PreviewDeps;
 }): Promise<Response> {
   const requestStartTime = Date.now();
   let stage: "init" | "build_context_bundle" | "run_main_response" | "stream_start" | "done" = "init";
@@ -311,6 +328,7 @@ export async function handleChatRequest(args: {
           selectionState: args.input.selectionState,
           goalThread: args.input.goalThread,
           goalSetup: args.input.goalSetup,
+          generalThread: args.input.generalThread,
         });
         // A continuation adds only the answers to the calls left pending by the previous request.
         const input = args.input.toolOutputs
@@ -382,7 +400,7 @@ export async function handleChatRequest(args: {
         // The greeting is a short orientation; it does not look up the user's own data, but a goal can still be started from it.
         const contextTools = isGreeting
           ? [...buildContextToolsForUser().filter((tool) => !CLIENT_TOOL_NAMES.has(tool.name)), ...buildGoalTools()]
-          : [...buildContextToolsForUser(), ...buildGoalTools(), ...buildActivityTools(), ...buildNotificationTools()];
+          : [...buildContextToolsForUser(), ...buildGoalTools(), ...buildActivityTools(), ...buildNotificationTools(), ...buildChurchTools()];
         const runGoalTool = createGoalToolRunner({
           goals: args.input.context?.goals,
           memoryEnabled: args.input.context?.memoryEnabled,
@@ -396,21 +414,38 @@ export async function handleChatRequest(args: {
           goalIds,
           goals: args.input.context?.goals,
           today: args.input.context?.today ?? new Date().toISOString().slice(0, 10),
+          churchStatus: args.input.context?.church?.status,
         });
         const runNotificationTool = createNotificationToolRunner({
           goalIds,
           today: args.input.context?.today ?? new Date().toISOString().slice(0, 10),
         });
-        const tools = modelBlockKinds.length ? [...contextTools, buildShowBlockTool(modelBlockKinds)] : contextTools;
+        // Their church, when they have one: loaded by the id the app sent, never stored against them.
+        const churchContext = args.input.context?.church;
+        const runChurchTool = createChurchToolRunner({ church: churchContext, now: appNow() });
+        const today = args.input.context?.today ?? new Date().toISOString().slice(0, 10);
+        const church: ChurchForChat | null =
+          churchContext?.status === "has" && churchContext.churchId
+            ? await (args.churchStore ?? prismaChurchChatStore).load(churchContext.churchId, appNow()).catch(() => null)
+            : null;
+        // The church items the model is given in this request; a card may name only these.
+        const handedOut: HandedOut = { church: { name: "", host: null }, items: new Map() };
+        const churchLine = churchHeadline(churchContext, church, today, handedOut);
+        markStage("church");
+        // What the app's church search found, answered in this request: a church card may show only one of these.
+        const churchPlaces = findChurchResults(args.input.history, args.input.toolOutputs);
+        const withChurch = churchContext?.status === "has" ? [...contextTools, buildLookUpChurchTool()] : contextTools;
+        const tools = modelBlockKinds.length ? [...withChurch, buildShowBlockTool(modelBlockKinds)] : withChurch;
+        const bundleInstructions = churchLine ? [...bundle.instructions, { role: "system" as const, content: churchLine }] : bundle.instructions;
         const instructions = modelBlockKinds.length
           ? [
-              bundle.instructions[0],
+              bundleInstructions[0],
               { role: "system" as const, content: buildUiBlocksSystemPrompt(modelBlockKinds, passagePlaces) },
-              ...bundle.instructions.slice(1),
+              ...bundleInstructions.slice(1),
               // Last, so it outweighs what the conversation so far has shown.
               ...(requestedKind ? [{ role: "system" as const, content: requestedCardRule(requestedKind) }] : []),
             ]
-          : bundle.instructions;
+          : bundleInstructions;
 
         stage = "run_main_response";
         const { finalText, responseId, items, pendingToolCalls, usage } = await runMainChatResponse({
@@ -472,6 +507,8 @@ export async function handleChatRequest(args: {
                 blockId: nextBlockId(),
                 passage: passagePlaces,
                 goalIds,
+                churchPlaces,
+                handedOut,
               }).catch((err): Awaited<ReturnType<typeof resolveShowBlockCall>> => {
                 chatLog("error", "ui_block_failed", { correlationId, conversationId, error: safeErrorDetails(err) });
                 return { ok: false, reason: "the card could not be built" };
@@ -520,6 +557,24 @@ export async function handleChatRequest(args: {
             if (NOTIFICATION_TOOL_NAMES.has(call.name)) {
               const result = runNotificationTool(call);
               if (result.event) write({ type: "notification_settings", changes: result.event });
+              return result.output;
+            }
+            if (call.name === LOOK_UP_CHURCH) return lookUpChurch(call.argumentsJson, church, today, handedOut);
+            if (call.name === PREVIEW_CHURCH) {
+              let placeId = "";
+              try {
+                placeId = String(JSON.parse(call.argumentsJson)?.placeId ?? "");
+              } catch {
+                // An unreadable call names no place.
+              }
+              const place = findChurchResults(args.input.history, args.input.toolOutputs, true).get(placeId);
+              return previewChurch(place, args.previewDeps ?? { ...serverReaderDeps(), findKnown: findKnownChurch }).catch(() =>
+                JSON.stringify({ ok: false, reason: "cannot_read_site" })
+              );
+            }
+            if (CHURCH_TOOL_NAMES.has(call.name)) {
+              const result = runChurchTool(call);
+              if (result.event) write({ type: "church", ...result.event });
               return result.output;
             }
             const result = await executeServerToolCall(call);

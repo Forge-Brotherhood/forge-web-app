@@ -20,4 +20,29 @@ export const formatAnchorForDisplay = (refKey: string, verseStart: number): stri
   return `${base}:${v}`;
 };
 
+const MAX_READING_CHAPTERS = 10;
 
+/**
+ * A reading the app can open: a chapter (NUM:14), a run of chapters (NUM:14-16) or a verse range
+ * (PSA:23:1-6). Returns the canonical key and the words for it ("Numbers 14 to 16").
+ */
+export const parseReadingRef = (raw: string): { refKey: string; reference: string } | null => {
+  const m = raw.trim().toUpperCase().match(/^([1-3]?[A-Z]{2,3}):(\d{1,3})(?:-(\d{1,3})|:(\d{1,3})(?:-(\d{1,3}))?)?$/);
+  if (!m) return null;
+  const book = getBookDisplayNameFromCode(m[1]);
+  const chapter = Number(m[2]);
+  if (!book || chapter < 1) return null;
+  if (m[3]) {
+    const last = Number(m[3]);
+    if (last <= chapter || last - chapter + 1 > MAX_READING_CHAPTERS) return null;
+    return { refKey: `${m[1]}:${chapter}-${last}`, reference: `${book} ${chapter} to ${last}` };
+  }
+  if (m[4]) {
+    const first = Number(m[4]);
+    const last = m[5] ? Number(m[5]) : first;
+    if (first < 1 || last < first) return null;
+    const verses = last === first ? `${first}` : `${first}-${last}`;
+    return { refKey: `${m[1]}:${chapter}:${verses}`, reference: `${book} ${chapter}:${verses}` };
+  }
+  return { refKey: `${m[1]}:${chapter}`, reference: `${book} ${chapter}` };
+};

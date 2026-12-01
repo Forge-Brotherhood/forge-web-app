@@ -605,3 +605,63 @@ model ChatAllowance {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 }
+
+// Home churches (church-connector-plan.md §4.1, §14.1). What a church posts on its own public website,
+// read once per church and kept readable. Public information only: neither table has a user id, and
+// nothing on the server joins a person to a church (that link lives in the person's vault).
+model Church {
+  id           String       @id @default(uuid())
+  name         String
+  website      String?
+  /// The website's host without "www.", e.g. "northside.example".
+  host         String?      @unique
+  /// Google Places id, from the app's search.
+  placeId      String?      @unique
+  city         String?
+  region       String?
+  country      String?
+  status       String       @default("active") // "active" | "unreadable" | "manual"
+  /// Where the reader found messages, events, groups and ways, and which outside feeds it read.
+  sources      Json         @default("{}")
+  /// Service times, tradition and summary as the church states them, and the latest message and current
+  /// series as the reader worked them out.
+  about        Json         @default("{}")
+  lastReadAt   DateTime?
+  /// Touched whenever any request reads the church. It carries no user.
+  lastWantedAt DateTime?
+  failureCount Int          @default(0)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  items        ChurchItem[]
+
+  @@index([status, lastWantedAt])
+}
+
+/// One thing a church is teaching or doing (a ContextItem, plan §2).
+model ChurchItem {
+  /// A stable hash of the church and the item's own natural key.
+  id          String   @id
+  churchId    String
+  church      Church   @relation(fields: [churchId], references: [id], onDelete: Cascade)
+  kind        String // "series" | "message" | "event" | "way" | "info"
+  title       String
+  summary     String   @default("")
+  /// "YYYY-MM-DD", a local "YYYY-MM-DDTHH:MM" as the church states it, or an instant from a feed.
+  startsAt    String?
+  endsAt      String?
+  allDay      Boolean  @default(false)
+  /// The page gave no year; the reader chose it.
+  yearAssumed Boolean  @default(false)
+  /// Reading keys, e.g. "LUK:1:26-38".
+  passages    String[] @default([])
+  tags        String[] @default([])
+  series      String?
+  url         String?
+  /// A feed title that is only a date or a service name; never quoted as a title.
+  generic     Boolean  @default(false)
+  fromSource  String // "page" | "podcast" | "youtube" | "calendar" | "ical"
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@index([churchId, kind])
+}

@@ -23,8 +23,15 @@ export type GoalFile = GoalText & {
   noteExcerpts: string[];
 };
 
-/** What a payload is checked against: the goal it is for and the passages the person has read lately. */
-export type ActivityContext = { goal: GoalFile; brief: { pulse: { passagesRead: string[] } } };
+/**
+ * What a payload is checked against: the goal it is for, the passages the person has read lately, and the
+ * church items handed to this beat (with the person's local day), when there are any.
+ */
+export type ActivityContext = {
+  goal: GoalFile;
+  brief: { pulse: { passagesRead: string[] } };
+  church?: { items: Array<{ id: string; kind: string; startsAt: string | null }>; today: string; companions?: Array<{ itemId: string }> };
+};
 
 export type ActivityDefinition = {
   /** Who it serves. A beat may only offer it toward a goal of one of these shapes. */
@@ -234,6 +241,39 @@ export const ACTIVITY_REGISTRY = {
     card: ({ goalId, payload, goal }) => ({ kind: "note_recall", goalId, excerpt: goal.noteExcerpts[payload.excerptIndex].trim() }),
     check: (payload, { goal }) => (goal.noteExcerpts[payload.excerptIndex]?.trim() ? null : "no_excerpt"),
     noteFor: (payload, goal) => `${NOTE_PREFIX.note_recall}${excerptKey(goal.noteExcerpts[payload.excerptIndex])}`,
+  }),
+  invite: define({
+    serves: ["finish", "practice", "learn", "grow"],
+    guidance:
+      "Only when the CHURCH section is shown. Passes on one thing at their church that fits what the person has said they want: an event still ahead or a way to get involved, by its itemId. One or two plain sentences that tie it to what they said, as a fact about the church with its source (\"Northside's site lists...\"). An invitation only: no deadline, no date or day, no \"you should\", no task word, and nothing about whether they go.",
+    doneWhen: "The person opens it or answers Not for me.",
+    expiresAfterDays: 2,
+    plannable: false,
+    payload: z.object({ itemId: z.string().trim().min(1).max(64) }),
+    payloadHint: '{"itemId": "an itemId from the CHURCH section"}',
+    card: ({ payload }) => ({ kind: "church_item", itemId: payload.itemId }),
+    // An event still ahead, or a way to get involved with no date.
+    check: (payload, { church }) => {
+      if (!church) return "church_not_now";
+      const item = church.items.find((it) => it.id === payload.itemId);
+      if (!item) return "church_item_not_handed";
+      if (item.kind === "event") return item.startsAt && item.startsAt.slice(0, 10) >= church.today ? null : "invite_event_not_ahead";
+      return item.kind === "way" && !item.startsAt ? null : "invite_not_event_or_way";
+    },
+  }),
+  companion: define({
+    serves: ["finish", "practice", "learn", "grow"],
+    guidance:
+      "Only in the general conversation (no goalId), and only for a series the CHURCH section lists under companions. Offers to read through that series alongside the church, as a new goal they can accept. One or two plain sentences: the series as a fact about the church, with its source, and the offer. The card is built for you from the series' passages; never name dates, a schedule or a pace.",
+    doneWhen: "The person accepts or declines the proposal. A reply does not close it.",
+    expiresAfterDays: 7,
+    plannable: false,
+    payload: z.object({ itemId: z.string().trim().min(1).max(64) }),
+    payloadHint: '{"itemId": "a series itemId listed under companions"}',
+    check: (payload, { church }) => {
+      if (!church) return "church_not_now";
+      return church.companions?.some((c) => c.itemId === payload.itemId) ? null : "companion_not_offered";
+    },
   }),
 } satisfies Record<string, ActivityDefinition>;
 

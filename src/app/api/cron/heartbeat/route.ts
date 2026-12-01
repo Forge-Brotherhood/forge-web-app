@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cleanupInvalidTokens, sendPushNotification } from "@/lib/apns";
+import { prismaChurchChatStore } from "@/lib/church/churchStore";
 import { heartbeatModelAllowed } from "@/lib/heartbeat/dailyCap";
 import { appNow } from "@/lib/devClock";
 import { isHeartbeatEnabled } from "@/lib/heartbeat/config";
@@ -39,6 +40,7 @@ export async function GET(request: NextRequest) {
       },
       allowModel: heartbeatModelAllowed(isPlusAccount),
       log: (event) => console.info(JSON.stringify(event)),
+      churchStore: prismaChurchChatStore,
       now: appNow,
       enabled,
     });

@@ -41,6 +41,9 @@ export const BRIEF_MAX_CHARS = 32_000;
 
 // MARK: - The brief
 
+/** A church item an activity goes with (church-connector-plan.md §16.3). `line` is written by the server. */
+export const occasionSchema = z.object({ itemId: z.string().min(1).max(64), line: z.string().max(200).optional() });
+
 const turnSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string().max(600),
@@ -59,6 +62,8 @@ const ledgerEntrySchema = z.object({
   /** What a planned activity is for, when it was scheduled from a promise. */
   note: z.string().max(160).optional(),
   outcome: z.object({ at: instant, note: z.string().max(80).optional() }).optional(),
+  /** The church item it went with; an invite's is the item it offered. */
+  occasion: occasionSchema.optional(),
 });
 
 const openLoopSchema = z.object({
@@ -120,6 +125,13 @@ const goalFileSchema = z.object({
     .optional(),
 });
 
+/** The standing general conversation with Lumen (church-connector-plan.md §17.2): what Lumen posted there and the replies. */
+const generalFileSchema = z.object({
+  thread: z.object({ summary: z.string().max(1500).optional(), turns: z.array(turnSchema).max(12) }),
+  activities: z.array(ledgerEntrySchema).max(20),
+  openLoops: z.array(openLoopSchema).max(5),
+});
+
 export const briefSchema = z
   .object({
     v: z.literal(1),
@@ -169,6 +181,19 @@ export const briefSchema = z
     wishes: z.array(z.string().max(160)).max(10),
     /** When a device last wrote each section. */
     freshness: z.object({ person: instant, pulse: instant, goals: instant, outreach: instant, wishes: instant }),
+    /** Their home church, when they have a record of one. Left out of the server's copy when they keep it on the phone. */
+    church: z
+      .object({
+        status: z.enum(["has", "looking", "not_now", "none"]),
+        churchId: z.string().max(64).optional(),
+        name: z.string().max(200).optional(),
+        involvement: z.string().max(300).optional(),
+        /** False: the heartbeat never raises church news. */
+        raise: z.boolean(),
+      })
+      .optional(),
+    /** Present when the general conversation exists. Left out of the server's copy when the church is kept on the phone. */
+    general: generalFileSchema.optional(),
   })
   .superRefine((brief, ctx) => {
     if (new Set(brief.goals.map((g) => g.id)).size !== brief.goals.length) {
@@ -191,9 +216,10 @@ const cardSchema = z.custom<GuideBlock>(
 
 /** The record behind a message the Guide offers: what gets scheduled, deduplicated and marked done. */
 export const activitySchema = z.object({
-  /** goalId:type:scheduledFor, so a repeated beat cannot duplicate it. */
+  /** goalId:type:scheduledFor (general:type:scheduledFor without a goal), so a repeated beat cannot duplicate it. */
   id: z.string().min(1).max(160),
-  goalId: z.string().min(1).max(128),
+  /** Absent: the general conversation. */
+  goalId: z.string().min(1).max(128).optional(),
   type: z.enum(ACTIVITY_TYPES),
   status: z.enum(ACTIVITY_STATUSES),
   scheduledFor: day,
@@ -209,6 +235,8 @@ export const activitySchema = z.object({
   /** What a planned activity is for, when it was scheduled from a promise. */
   note: z.string().max(160).optional(),
   outcome: z.object({ at: instant, note: z.string().max(300).optional(), noteId: z.string().max(128).optional() }).optional(),
+  /** The church item it goes with, and the line the card shows ("Alongside The Nativity at Northside"). */
+  occasion: occasionSchema.optional(),
 });
 
 export type Activity = z.infer<typeof activitySchema>;
@@ -242,16 +270,17 @@ export const beatOutputSchema = z.object({
       z.object({ action: z.literal("cancel"), activityId: z.string() }),
     ])
   ),
-  /** Messages for the goal threads. `id` is stable: the app adds a post it has not already added. */
+  /** Messages for the goal threads, or the general conversation when there is no `goalId`. `id` is stable: the app adds a post it has not already added. */
   posts: z.array(
     z.object({
       id: z.string(),
-      goalId: z.string(),
+      goalId: z.string().optional(),
       activityId: z.string().optional(),
       message: z.string(),
       card: cardSchema.optional(),
       notify: z.object({ at: instant, text: z.string() }).optional(),
       reason: z.enum(POST_REASONS),
+      occasion: occasionSchema.optional(),
     })
   ),
   workingNotes: z.array(z.object({ goalId: z.string(), workingNotes: z.string().max(1000) })),
@@ -282,7 +311,8 @@ export const modelOutputSchema = z.object({
 });
 
 export const modelPostSchema = z.object({
-  goalId: z.string().min(1).max(128),
+  /** Absent: the general conversation, for church moves only. */
+  goalId: z.string().min(1).max(128).nullish(),
   reason: z.enum(POST_REASONS),
   message: z.string().trim().min(1).max(600),
   type: z.enum(ACTIVITY_TYPES).nullish(),
@@ -290,17 +320,20 @@ export const modelPostSchema = z.object({
   notify: z.object({ text: z.string().trim().min(1).max(200) }).nullish(),
   /** On a heads-up run, for a reading: a short clause about the passage itself. */
   about: z.string().trim().min(1).max(100).nullish(),
+  /** A church item this post goes with, from the CHURCH section. */
+  occasion: z.object({ itemId: z.string().trim().min(1).max(64) }).nullish(),
 });
 
 export const modelPlanSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("create"),
-    goalId: z.string().min(1).max(128),
+    goalId: z.string().min(1).max(128).nullish(),
     type: z.enum(ACTIVITY_TYPES),
     date: day,
     time: clock.nullish(),
     note: z.string().trim().max(160).nullish(),
     notify: z.object({ text: z.string().trim().min(1).max(200) }).nullish(),
+    occasion: z.object({ itemId: z.string().trim().min(1).max(64) }).nullish(),
   }),
   z.object({ action: z.literal("reschedule"), activityId: z.string().min(1).max(160), date: day, time: clock.nullish() }),
   z.object({ action: z.literal("cancel"), activityId: z.string().min(1).max(160) }),

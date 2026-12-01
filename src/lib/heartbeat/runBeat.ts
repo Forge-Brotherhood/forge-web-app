@@ -1,7 +1,9 @@
+import { loadBeatChurch } from "@/lib/church/beatChurch";
+import type { ChurchChatStore } from "@/lib/church/chatChurch";
 import { BEAT_SYSTEM_PROMPT, renderBeatInput } from "@/lib/heartbeat/prompt";
 import type { BeatModel } from "@/lib/heartbeat/model";
 import { composeHeadsUp } from "@/lib/heartbeat/headsUpText";
-import { decide, nextBeatAt } from "@/lib/heartbeat/rules";
+import { decide, localParts, nextBeatAt } from "@/lib/heartbeat/rules";
 import type { BeatOutput, BeatTrigger, Brief } from "@/lib/heartbeat/schemas";
 import { validateBeat } from "@/lib/heartbeat/validate";
 
@@ -31,9 +33,15 @@ export async function runBeat(
     allowModel?: () => Promise<boolean>;
     /** A server run at one of the device's send times. */
     headsUp?: boolean;
+    /** Where the brief's church is loaded from. Absent: the beat sees no church. */
+    churchStore?: ChurchChatStore;
   }
 ): Promise<BeatOutput> {
-  const decision = decide(brief, now, options.trigger, { headsUp: options.headsUp });
+  // A church that cannot be loaded is a beat without church news, never a failed beat.
+  const church = options.churchStore
+    ? await loadBeatChurch(brief, now, localParts(now, brief.person.timezone).date, options.churchStore).catch(() => null)
+    : null;
+  const decision = decide(brief, now, options.trigger, { headsUp: options.headsUp, church });
 
   let raw: unknown = {};
   let modelCalled = false;

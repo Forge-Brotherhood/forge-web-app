@@ -10,6 +10,7 @@ import { runBeat } from "./runBeat";
 import { BRIEF_MAX_CHARS, beatOutputSchema, briefSchema, type BeatOutput, type BeatTrigger, type Brief } from "./schemas";
 import type { BeatModelInput } from "./model";
 import { passageSource, resolveShowBlockCall, type GuideBlock } from "@/lib/guide/uiBlocks";
+import { FIXTURE_CHURCH } from "@/lib/church/chatChurch.fixture";
 
 type Run = { output: BeatOutput; calls: BeatModelInput[] };
 
@@ -637,7 +638,12 @@ const SAMPLE_PAYLOADS: Record<(typeof ACTIVITY_TYPES)[number], object> = {
   step: { ref: "NUM:14" },
   people: { person: "Dan" },
   note_recall: { excerptIndex: 0 },
+  invite: { itemId: "e-family" },
+  companion: { itemId: "s-romans" },
 };
+
+/** The church items a sample invite may name, as a beat would be handed them. */
+const SAMPLE_CHURCH = FIXTURE_CHURCH.items.filter((it) => it.kind !== "info");
 
 /** A goal every sample payload is valid for. */
 const SAMPLE_GOAL = goal({
@@ -661,7 +667,8 @@ test("every activity type is one registry entry with a payload, a guidance and, 
     assert.ok(def.serves.length && def.guidance && def.doneWhen && def.expiresAfterDays >= 1, type);
     assert.equal(typeof def.plannable, "boolean", type);
     const payload = def.payload.parse(sample);
-    assert.equal(def.check?.(payload, { goal: SAMPLE_GOAL, brief: { pulse: { passagesRead: ["NUM:14"] } } }) ?? null, null, type);
+    const church = { items: SAMPLE_CHURCH, today: "2026-11-27", companions: [{ itemId: "s-romans" }] };
+    assert.equal(def.check?.(payload, { goal: SAMPLE_GOAL, brief: { pulse: { passagesRead: ["NUM:14"] } }, church }) ?? null, null, type);
     if (!def.card) continue;
     const { kind, ...rest } = def.card({ goalId: "g1", payload, goal: SAMPLE_GOAL });
     const result = await resolveShowBlockCall({
@@ -672,6 +679,7 @@ test("every activity type is one registry entry with a payload, a guidance and, 
       goalIds: ["g1"],
       goalShapes: { g1: "finish" },
       noteExcerpts: SAMPLE_GOAL.noteExcerpts,
+      handedOut: { church: { name: FIXTURE_CHURCH.name, host: FIXTURE_CHURCH.host }, items: new Map(SAMPLE_CHURCH.map((it) => [it.id, it])) },
     });
     assert.ok(result.ok, `${type}: ${JSON.stringify(result)}`);
   }

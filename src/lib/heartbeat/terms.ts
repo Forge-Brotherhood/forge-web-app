@@ -54,6 +54,14 @@ export const RECENCY_WORDS =
 
 export const DASHES = /[—–]/;
 
+/** When something happens, in a post that goes with the church: the card says when, and a post is read whenever it is opened. */
+export const CHURCH_TIME_WORDS =
+  /\b(today|tonight|tomorrow|yesterday|this (?:morning|afternoon|evening|week|weekend|month)|next (?:week|month)|last (?:week|month)|sunday|monday|tuesday|wednesday|thursday|friday|saturday|january|february|april|june|july|august|september|october|november|december|weekend|o'?clock|noon)\b/i;
+
+/** Saying or suggesting the person went, will go or missed something at church: Lumen cannot see that. */
+export const ATTENDANCE_CLAIM =
+  /\b(you (?:were there|went|attended|missed|heard|weren'?t there|didn'?t (?:go|make it)|made it|sat in)|were you there|when you go|before you go|after you go|see you there|in the service|at the service|at church|in church)\b/i;
+
 const BOOK_NAMES = Object.keys(BOOK_NAME_TO_CODE)
   .map((name) => name.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(" Of ", " of "))
   .sort((a, b) => b.length - a.length)

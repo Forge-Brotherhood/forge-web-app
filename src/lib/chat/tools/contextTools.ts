@@ -249,6 +249,7 @@ export const CLIENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "search_conversation_session_summaries",
   "get_life_context",
   "get_notification_settings",
+  "find_church",
 ]);
 
 /**

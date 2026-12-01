@@ -1,3 +1,4 @@
+import { passagesInWords } from "@/lib/church/chatChurch";
 import { GUIDE_SOUL } from "@/lib/guide/soul";
 import { describeActivityTypes } from "@/lib/heartbeat/activityRegistry";
 import { POST_REASONS, type Brief } from "@/lib/heartbeat/schemas";
@@ -66,12 +67,12 @@ When something is worth keeping, write a short note on the goal (under 1000 char
 OUTPUT
 Return ONLY valid JSON:
 {
-  "posts": [{"goalId": string, "reason": ${POST_REASONS.map((r) => `"${r}"`).join(" | ")}, "message": string, "type"?: string, "payload"?: object, "notify"?: {"text": string}, "about"?: string}],
-  "plan": [{"action": "create", "goalId": string, "type": string, "date": "yyyy-MM-dd", "time"?: "HH:mm", "note"?: string} | {"action": "reschedule", "activityId": string, "date": "yyyy-MM-dd", "time"?: "HH:mm"} | {"action": "cancel", "activityId": string}],
+  "posts": [{"goalId": string, "reason": ${POST_REASONS.map((r) => `"${r}"`).join(" | ")}, "message": string, "type"?: string, "payload"?: object, "notify"?: {"text": string}, "about"?: string, "occasion"?: {"itemId": string}}],
+  "plan": [{"action": "create", "goalId": string, "type": string, "date": "yyyy-MM-dd", "time"?: "HH:mm", "note"?: string, "occasion"?: {"itemId": string}} | {"action": "reschedule", "activityId": string, "date": "yyyy-MM-dd", "time"?: "HH:mm"} | {"action": "cancel", "activityId": string}],
   "workingNotes": [{"goalId": string, "notes": string}],
   "goalChanges": [{"goalId": string, "rhythm": "few_per_week" | "weekly"}]
 }
-Every list may be empty, and usually is. A notify is rare: only for something the person would be glad to be told about, and never for a goal marked discreet. Use goalChanges only to lighten a rhythm.
+"occasion" and the invite type are only for when the input has a CHURCH section. Every list may be empty, and usually is. A notify is rare: only for something the person would be glad to be told about, and never for a goal marked discreet. Use goalChanges only to lighten a rhythm.
 `.trim();
 
 /** Only on a heads-up run: the app writes the notification itself and asks the model for one line about the passage. */
@@ -117,8 +118,72 @@ const MODE_NOTE: Record<Decision["mode"], string> = {
   none: "Nothing to decide.",
 };
 
+const SUNDAY_NOTE: Record<Decision["church"]["sunday"], string> = {
+  ahead: "It is the days before Sunday and the church's next message has a known passage: reading it ahead is one way to go alongside it.",
+  after: "It is the days after Sunday and the church's latest message is known: a question on its passage is one way to stay with it.",
+  none: "Nothing about Sunday is timely.",
+};
+
+/** Only when this beat may raise church news: their church's items and the rules for them. Otherwise nothing of their church is shown. */
+const churchSection = (brief: Brief, decision: Decision): string[] => {
+  const church = decision.church;
+  if (!church.canRaise || (!church.items.length && !church.companions.length)) return [];
+  const items = church.items.map((it) =>
+    JSON.stringify({
+      itemId: it.id,
+      kind: it.kind,
+      title: it.title,
+      ...(it.generic ? { titleIsOnlyAServiceName: true } : {}),
+      ...(it.startsAt ? { startsAt: it.startsAt } : {}),
+      ...(it.passages.length ? { passages: it.passages.map((p) => `${p} (${passagesInWords([p])[0]})`) } : {}),
+      ...(it.series ? { series: it.series } : {}),
+      ...(it.summary ? { summary: it.summary } : {}),
+      ...(it.tags.length ? { tags: it.tags } : {}),
+    })
+  );
+  return [
+    "",
+    `CHURCH: their home church is ${church.name}${brief.church?.involvement ? `; in their words: "${brief.church.involvement}"` : ""}. What its public website lists, not yet raised with them:`,
+    ...items,
+    `SUNDAY: ${SUNDAY_NOTE[church.sunday]}${church.nextMessageId ? ` The next message is itemId ${church.nextMessageId}.` : ""}${church.latestMessageId ? ` The latest message is itemId ${church.latestMessageId}.` : ""}`,
+    "Having church news is not a reason to post. Only if a post you would make anyway fits one of these items, or an item answers something the person has said they want, you may give that post \"occasion\": {\"itemId\"} (a reading must read one of that item's passages, by its key), or post the invite type for an event still ahead or a way to get involved. At most one church item in this whole answer. A post that goes with the church never has a notify, and holds no date, time, number or day of the week, and no \"today\", \"tomorrow\" or \"this Sunday\": the card carries when. Speak of the church, never of them going: never say or suggest they went, will go or missed anything. Pass it on with its source (\"" + church.name + "'s site lists...\"). Never grade a sermon, never raise giving, and name ministries, not people.",
+  ];
+};
+
+/** The general conversation (§17): a church move that belongs to no goal goes there, with no goalId. */
+const generalSection = (brief: Brief, decision: Decision): string[] => {
+  const general = decision.general;
+  if (!general) return [];
+  const { church } = decision;
+  const ready = decision.canPost && decision.mode === "normal" && !general.postedToday && !general.recentContact && decision.budget.activitiesLeft > 0;
+  const checkIn = brief.church?.status === "looking" && general.dueTypes.includes("check_in");
+  return [
+    "",
+    `GENERAL CONVERSATION: their standing conversation with Lumen outside any goal. ${ready ? "A post may go there today" : "Nothing may be posted there today"}. Leave out goalId to post there.`,
+    ...(decision.generalDue
+      ? ["A church move is timely there now, which is why you are looking today: make one there, unless their recent words make it a poor time or it fits a goal's thread better."]
+      : []),
+    ...(church.canRaise
+      ? [
+          `Church moves may go there, with reason "rhythm": a reading of the next message's passage with that message as occasion, only when SUNDAY says it is the days before Sunday (read ahead); a reflection with the latest message as occasion, only when SUNDAY says it is the days after (stay with Sunday); a prayer with an occasion; an invite; or a companion for a series listed below. When a church item fits one of their goals, post it in that goal's thread instead: that comes first.`,
+        ]
+      : []),
+    ...(checkIn
+      ? [
+          `They are looking for a church, and a check-in they asked for is due there (its note in the ledger says what it is for): post it with type check_in and reason "due". Ask how it went, in one plain question, never assuming they went, and offer answers that include "I'd like to make it my church".`,
+        ]
+      : []),
+    ...(church.companions.length
+      ? [`COMPANIONS (a series they could read through alongside the church, as a new goal; payload {"itemId"}): ${church.companions.map((c) => JSON.stringify({ itemId: c.itemId, title: c.title })).join(", ")}`]
+      : []),
+    `GENERAL THREAD: ${JSON.stringify(brief.general?.thread ?? { turns: [] })}`,
+  ];
+};
+
 /** What the model is shown for one beat: the clock, what the rules worked out, and the brief itself. */
 export const renderBeatInput = (brief: Brief, decision: Decision, now: Date): string => {
+  // Their church reaches the model only through the CHURCH section, and only when church news may be raised.
+  const { church: _church, general: _general, ...shown } = brief;
   const { today } = decision;
   const wordTargets = decision.mode === "care" || decision.mode === "gentle" ? `Goals a word may go to: ${JSON.stringify(decision.wordGoalIds)}.` : "";
   return [
@@ -130,9 +195,11 @@ export const renderBeatInput = (brief: Brief, decision: Decision, now: Date): st
     "",
     "GOAL STATE (worked out by the app, trust it):",
     ...decision.goals.map((s) => describeGoalState(s, decision)),
+    ...churchSection(brief, decision),
+    ...generalSection(brief, decision),
     "",
     "BRIEF:",
-    JSON.stringify(brief),
+    JSON.stringify(shown),
     "",
     `The time is ${now.toISOString()}. Return the JSON.`,
   ].join("\n");

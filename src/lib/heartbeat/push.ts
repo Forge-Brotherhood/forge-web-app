@@ -53,7 +53,8 @@ export function fitTarget(target: SealedTarget, maxBytes = MAX_SEALED_PLAINTEXT_
 const notification = (output: Pick<BeatOutput, "posts" | "headsUp">): { goalId: string; activityId?: string; text: string } | null => {
   if (output.headsUp) return output.headsUp;
   const post = notifyPost(output);
-  return post?.notify ? { goalId: post.goalId, ...(post.activityId ? { activityId: post.activityId } : {}), text: post.notify.text } : null;
+  // Posts in the general conversation are church-led and never notify.
+  return post?.notify && post.goalId ? { goalId: post.goalId, ...(post.activityId ? { activityId: post.activityId } : {}), text: post.notify.text } : null;
 };
 
 /** The push for a result, or null when nothing in it earned one. Seals with the key; the caller still owns (and zeroes) it. */

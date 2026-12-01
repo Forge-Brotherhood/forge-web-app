@@ -175,6 +175,8 @@ async function runSingleResponsesStream(args: {
   tools: ResponsesTool[];
   signal?: AbortSignal;
   reasoningEffort?: "low" | "medium" | "high";
+  /** "none": the model must answer in text this round. */
+  toolChoice?: "none";
   onTextDelta: (delta: string) => void;
   onToolCallStarted?: (call: ToolCallStart) => void;
   onToolCallArgumentsDelta?: (itemId: string, delta: string) => void;
@@ -190,6 +192,7 @@ async function runSingleResponsesStream(args: {
       model: args.model,
       input: args.input,
       tools: args.tools,
+      ...(args.toolChoice ? { tool_choice: args.toolChoice } : {}),
       // Nothing is kept at OpenAI, so the model's reasoning comes back encrypted for the
       // conversation's owner to replay on the next turn.
       store: false,
@@ -284,12 +287,15 @@ export async function streamResponsesWithTools(args: StreamArgs): Promise<Respon
   let pendingToolCalls: ContextToolCall[] = [];
   let streamedAnyText = false;
 
-  for (let i = 0; i < Math.max(1, args.maxToolIterations); i++) {
+  const rounds = Math.max(1, args.maxToolIterations);
+  for (let i = 0; i < rounds; i++) {
     const res = await runSingleResponsesStream({
       apiKey: args.apiKey,
       model: args.model,
       input: [...args.instructions, ...args.history, ...items],
       tools: args.tools,
+      // The last round after tool calls answers in text, so a reply never ends with no words.
+      ...(rounds > 1 && i === rounds - 1 ? { toolChoice: "none" as const } : {}),
       signal: args.signal,
       reasoningEffort: args.reasoningEffort,
       onTextDelta: (delta) => {
