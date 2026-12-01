@@ -21,6 +21,7 @@ import {
   reviewStatus,
   zonedInstant,
   clockMinutes,
+  GENERAL_ID,
   type Decision,
   type GoalState,
 } from "@/lib/heartbeat/rules";
@@ -37,6 +38,8 @@ import {
 } from "@/lib/heartbeat/schemas";
 import {
   ASSIGNMENT_LANGUAGE,
+  ATTENDANCE_CLAIM,
+  CHURCH_TIME_WORDS,
   DASHES,
   MILESTONE_WORD,
   NEUTRAL_NOTIFICATION_TEXT,
@@ -51,6 +54,13 @@ import {
   withoutReferences,
 } from "@/lib/heartbeat/terms";
 import { parseReadingRef, resolveShowBlockCall, type GuideBlock } from "@/lib/guide/uiBlocks";
+import { occasionLine, readsPassage, type ChurchItemRow, type HandedOut } from "@/lib/church/chatChurch";
+import { companionCard } from "@/lib/church/companionCard";
+
+/** The activity types a church item may be the occasion of (church-connector-plan.md §16.3). */
+const OCCASION_TYPES: ReadonlySet<string> = new Set(["reading", "reflection", "prayer", "people", "check_in"]);
+/** The cards that show an occasion line. */
+const OCCASION_CARD_KINDS: ReadonlySet<string> = new Set(["reading_card", "prompt_card", "prayer_card"]);
 
 /**
  * Checks what the model said against the brief and the rules, and drops whatever fails. The model
@@ -176,6 +186,8 @@ export async function validateBeat(args: {
   const tz = brief.person.timezone;
   const today = decision.today.date;
   const states = new Map(decision.goals.map((s) => [s.goal.id, s]));
+  // The general conversation takes church moves when the church may be raised (§17.3).
+  if (decision.general) states.set(GENERAL_ID, decision.general);
   const goalIds = [...states.keys()];
   const goalShapes = Object.fromEntries(decision.goals.map((s) => [s.goal.id, s.goal.shape]));
 
@@ -197,6 +209,25 @@ export async function validateBeat(args: {
   const newOnDay = new Map<string, number>([[today, 0]]);
   const usedIds = new Set<string>();
   const postedGoals = new Set<string>();
+
+  // Their church: the items handed to this beat, only when church news may be raised, and at most one church-led item in all.
+  const church = decision.church;
+  const churchItems = new Map<string, ChurchItemRow>(church.items.map((it) => [it.id, it]));
+  const handedOut: HandedOut = { church: { name: church.name ?? "", host: church.host ?? null }, items: churchItems };
+  const churchContext = church.canRaise ? { items: church.items, today, companions: church.companions } : undefined;
+  let churchLed = 0;
+  /** Why a church-led item cannot be offered, or null. */
+  const churchDrop = (type: string | undefined, itemId: string): string | null =>
+    !church.canRaise
+      ? "church_not_now"
+      : churchLed >= 1
+        ? "church_one_per_beat"
+        : !churchItems.has(itemId)
+          ? "church_item_not_handed"
+          : type !== "invite" && type !== "companion" && (!type || !OCCASION_TYPES.has(type))
+            ? "occasion_not_for_type"
+            : null;
+  const occasionOf = (itemId: string) => ({ itemId, line: occasionLine(churchItems.get(itemId)!, handedOut.church.name).slice(0, 200) });
 
   const notifyFor = (state: GoalState, text: string, at: Date, what: string): { at: string; text: string } | null => {
     const date = localParts(at, tz).date;
@@ -222,13 +253,14 @@ export async function validateBeat(args: {
       drop("post", "invalid");
       continue;
     }
-    const p = post.data;
+    const p = { ...post.data, goalId: post.data.goalId ?? GENERAL_ID };
+    const isGeneral = !post.data.goalId;
+    const reject = (code: string) => drop("post", code);
     const state = states.get(p.goalId);
     if (!state) {
-      drop("post", "unknown_goal");
+      reject(isGeneral ? "church_not_now" : "unknown_goal");
       continue;
     }
-    const reject = (code: string) => drop("post", code);
 
     if (!decision.canPost) {
       reject("trigger_no_posts");
@@ -270,8 +302,30 @@ export async function validateBeat(args: {
       continue;
     }
     const def = type ? activityDefinition(type) : undefined;
-    if (type && !def?.serves.includes(state.goal.shape)) {
+    // The general conversation takes only church moves; a companion goes nowhere else.
+    // Someone looking for a church: the check-in they asked for in chat, on its day (§18.4).
+    const lookingCheckIn = isGeneral && type === "check_in" && p.reason === "due" && brief.church?.status === "looking" && state.dueTypes.includes("check_in");
+    if (isGeneral && !lookingCheckIn && !(type === "invite" || type === "companion" || (p.occasion && (type === "reading" || type === "reflection" || type === "prayer")))) {
+      reject("general_not_church_move");
+      continue;
+    }
+    if (!isGeneral && type === "companion") {
+      reject("companion_general_only");
+      continue;
+    }
+    if (!isGeneral && type && !def?.serves.includes(state.goal.shape)) {
       reject("type_not_for_shape");
+      continue;
+    }
+    // Read ahead and stay with Sunday, outside a goal, belong to their windows and their messages (§17.4).
+    const window =
+      isGeneral && type === "reading"
+        ? church.sunday === "ahead" && p.occasion?.itemId === church.nextMessageId
+        : isGeneral && type === "reflection"
+          ? church.sunday === "after" && p.occasion?.itemId === church.latestMessageId
+          : true;
+    if (!window) {
+      reject("move_not_timely");
       continue;
     }
     // The two reasons that come from the cadence rules belong to their own type, and the other way round.
@@ -279,15 +333,15 @@ export async function validateBeat(args: {
       reject("reason_type_mismatch");
       continue;
     }
-    if (p.reason === "due" && (!type || !state.dueTypes.includes(type))) {
+    if (!isGeneral && p.reason === "due" && (!type || !state.dueTypes.includes(type))) {
       reject("nothing_due");
       continue;
     }
-    if (p.reason === "rhythm" && (!type || !(state.rhythmDue || cadenceDue(type, state)))) {
+    if (!isGeneral && p.reason === "rhythm" && (!type || !(state.rhythmDue || cadenceDue(type, state)))) {
       reject("not_due_by_rhythm");
       continue;
     }
-    if (p.reason === "follow_up" && (!state.goal.openLoops.length || (type && type !== "check_in"))) {
+    if (!isGeneral && p.reason === "follow_up" && (!state.goal.openLoops.length || (type && type !== "check_in"))) {
       reject("no_open_loop");
       continue;
     }
@@ -304,13 +358,29 @@ export async function validateBeat(args: {
         continue;
       }
       payload = checked.data;
-      const why = def.check?.(payload, { goal: state.goal, brief }) ?? cadenceDrop(type, payload, state, decision.staleness) ?? cardTextDrop(type, payload, state);
+      const why =
+        def.check?.(payload, { goal: state.goal, brief, church: churchContext }) ??
+        (isGeneral ? null : cadenceDrop(type, payload, state, decision.staleness)) ??
+        cardTextDrop(type, payload, state);
       if (why) {
         reject(why);
         continue;
       }
       if (activitiesPosted >= decision.budget.activitiesLeft) {
         reject("activity_budget");
+        continue;
+      }
+    }
+
+    // A post that goes with their church: one per beat, an item handed to this beat, and a reading of that item's own passage.
+    const churchItemId = type === "invite" || type === "companion" ? String(payload?.itemId ?? "") : p.occasion?.itemId;
+    const isChurchLed = churchItemId !== undefined;
+    if (isChurchLed) {
+      const why =
+        churchDrop(type, churchItemId) ??
+        (type === "reading" && !churchItems.get(churchItemId)!.passages.some((passage) => readsPassage(String(payload?.ref), passage)) ? "occasion_passage_mismatch" : null);
+      if (why) {
+        reject(why);
         continue;
       }
     }
@@ -353,6 +423,10 @@ export async function validateBeat(args: {
                         ? "opens_sensitive_subject"
                         : type === "reading" && READING_STATE_CLAIM.test(message)
                           ? "reading_state_claim"
+                          : isChurchLed && (numbersIn(plain).length > 0 || CHURCH_TIME_WORDS.test(plain))
+                            ? "church_when_in_message"
+                            : isChurchLed && ATTENDANCE_CLAIM.test(message)
+                              ? "church_attendance"
                           : decision.staleness !== "fresh" && RECENCY_WORDS.test(message)
                             ? "recency_when_stale"
                             : null;
@@ -376,29 +450,40 @@ export async function validateBeat(args: {
         reject("duplicate");
         continue;
       }
-      if (def.card) {
-        const { kind, ...cardArgs } = def.card({ goalId: p.goalId, payload, goal: state.goal });
+      // A plan made earlier with an occasion keeps it when it is posted.
+      const carried = !isChurchLed ? existing?.occasion : undefined;
+      const companion = type === "companion" ? church.companions.find((c) => c.itemId === churchItemId) : undefined;
+      const cardOf = companion
+        ? () => companionCard(companion, handedOut.church.name)
+        : def.card && ((args: Parameters<NonNullable<typeof def.card>>[0]) => def.card!(args));
+      if (cardOf) {
+        const { kind, ...cardArgs } = cardOf({ goalId: p.goalId, payload, goal: state.goal });
+        const withOccasion = p.occasion && OCCASION_CARD_KINDS.has(kind) ? { ...cardArgs, occasion: { itemId: p.occasion.itemId } } : cardArgs;
         const built = await resolveShowBlockCall({
-          argumentsJson: JSON.stringify({ kind, ...cardArgs }),
+          argumentsJson: JSON.stringify({ kind, ...withOccasion }),
           allowedKinds: [kind],
           userId: args.userId ?? "heartbeat",
           blockId: `block-${id}`,
           goalIds,
           goalShapes,
           noteExcerpts: state.goal.noteExcerpts.map((e) => e.trim()),
+          handedOut,
         }).catch(() => null);
         if (!built?.ok) {
           reject("card_failed");
           continue;
         }
-        // The goal cards the app fills in say which activity they belong to.
+        // The goal cards the app fills in say which activity they belong to; in the general conversation there is no goal to name.
         card = ACTIVITY_CARD_KINDS.has(built.block.kind) ? ({ ...built.block, activityId: id } as GuideBlock) : built.block;
+        if (isGeneral && "goalId" in card) card = { ...card, goalId: undefined } as unknown as GuideBlock;
+        if (carried?.line && OCCASION_CARD_KINDS.has(card.kind)) card = { ...card, occasion: { itemId: carried.itemId, line: carried.line } } as GuideBlock;
       }
+      const occasion = isChurchLed ? occasionOf(churchItemId) : carried;
       // What it was about, so a later beat can tell (a verse, an excerpt, a completion). Otherwise what a plan said it was for.
       const about = def.noteFor?.(payload, state.goal) ?? existing?.note;
       activity = {
         id,
-        goalId: p.goalId,
+        ...(isGeneral ? {} : { goalId: p.goalId }),
         type,
         status: "posted",
         scheduledFor: existing?.scheduledFor ?? today,
@@ -408,18 +493,21 @@ export async function validateBeat(args: {
         ...(card ? { card } : {}),
         postedAt: now.toISOString(),
         ...(about ? { note: about } : {}),
+        ...(occasion ? { occasion } : {}),
       };
     }
 
     // A word never notifies. An activity may, once, and never at night. On a heads-up run the app writes the notification.
     let notify: { at: string; text: string } | undefined;
-    if (p.notify && decision.headsUp) drop("notify", "heads_up_run");
+    if (p.notify && (isChurchLed || activity?.occasion)) drop("notify", "church_no_notify");
+    else if (p.notify && decision.headsUp) drop("notify", "heads_up_run");
     else if (p.notify && (isWord || inQuiet)) drop("notify", isWord ? "word_does_not_notify" : "notify_quiet_hours");
     else if (p.notify) notify = notifyFor(state, p.notify.text, now, "notify") ?? undefined;
     if (activity && notify) activity.notify = notify;
 
     usedIds.add(id);
     postedGoals.add(p.goalId);
+    if (isChurchLed) churchLed += 1;
     if (type) {
       activitiesPosted += 1;
       newOnDay.set(today, (newOnDay.get(today) ?? 0) + 1);
@@ -427,7 +515,7 @@ export async function validateBeat(args: {
     if (activity) {
       out.activities.push({ action: "create", activity });
       out.added.push({ goalId: p.goalId, day: today, posted: true });
-      if (decision.headsUp && type) {
+      if (decision.headsUp && type && !isGeneral) {
         const completion = type === "milestone" ? state.goal.completions?.find((c) => c.id === payload?.completionId) : undefined;
         out.headsUpFacts.push({
           goalId: p.goalId,
@@ -442,12 +530,13 @@ export async function validateBeat(args: {
     }
     out.posts.push({
       id,
-      goalId: p.goalId,
+      ...(isGeneral ? {} : { goalId: p.goalId }),
       ...(activity ? { activityId: id } : {}),
       message,
       ...(card ? { card } : {}),
       ...(notify ? { notify } : {}),
       reason: p.reason,
+      ...(activity?.occasion ? { occasion: activity.occasion } : {}),
     });
   }
 
@@ -473,8 +562,14 @@ export async function validateBeat(args: {
     };
 
     if (p.action === "create") {
-      const state = states.get(p.goalId);
-      if (!state) {
+      // The general conversation is posted to on the day, never planned (§17.3).
+      if (!p.goalId) {
+        drop("plan", "general_no_plan");
+        continue;
+      }
+      const goalId = p.goalId;
+      const state = states.get(goalId);
+      if (!state || goalId === GENERAL_ID) {
         drop("plan", "unknown_goal");
         continue;
       }
@@ -488,7 +583,7 @@ export async function validateBeat(args: {
         continue;
       }
       // A goal that has backed off is offered things at the lighter rhythm, and plans keep to it too.
-      const lastPost = postedGoals.has(p.goalId) ? today : state.lastPostedDay;
+      const lastPost = postedGoals.has(goalId) ? today : state.lastPostedDay;
       if (state.backedOff && lastPost && p.date < addDays(lastPost, state.gapDays)) {
         drop("plan", "backed_off_too_soon");
         continue;
@@ -506,7 +601,7 @@ export async function validateBeat(args: {
         drop("plan", "date_out_of_range");
         continue;
       }
-      const id = activityId(p.goalId, p.type, p.date);
+      const id = activityId(goalId, p.type, p.date);
       const existing = ledger.get(id)?.entry;
       const existingStatus = existing ? effectiveStatus(existing, now) : undefined;
       if (usedIds.has(id) || (existing && !(existingStatus === "expired" && !existing.postedAt))) {
@@ -521,6 +616,12 @@ export async function validateBeat(args: {
         drop("plan", "note_blocked");
         continue;
       }
+      // A reading's passage is chosen on the day, so a reading goes with the church only when it is posted.
+      const planOccasion = p.occasion ? (p.type === "reading" ? "occasion_on_planned_reading" : churchDrop(p.type, p.occasion.itemId)) : null;
+      if (planOccasion) {
+        drop("plan", planOccasion);
+        continue;
+      }
       const time = clearQuietTime(p.time, "plan");
       let notify: { at: string; text: string } | undefined;
       if (p.notify) {
@@ -531,21 +632,23 @@ export async function validateBeat(args: {
       }
       usedIds.add(id);
       newOnDay.set(p.date, (newOnDay.get(p.date) ?? 0) + 1);
+      if (p.occasion) churchLed += 1;
       out.activities.push({
         action: "create",
         activity: {
           id,
-          goalId: p.goalId,
+          goalId,
           type: p.type,
           status: "planned",
           scheduledFor: p.date,
           ...(time ? { scheduledTime: time } : {}),
           expiresAt: expiryFor(p.type, p.date, tz),
           ...(p.note ? { note: p.note } : {}),
-          ...(notify ? { notify } : {}),
+          ...(notify && !p.occasion ? { notify } : {}),
+          ...(p.occasion ? { occasion: occasionOf(p.occasion.itemId) } : {}),
         },
       });
-      out.added.push({ goalId: p.goalId, day: p.date, ...(time ? { time } : {}), posted: false });
+      out.added.push({ goalId, day: p.date, ...(time ? { time } : {}), posted: false });
       continue;
     }
 

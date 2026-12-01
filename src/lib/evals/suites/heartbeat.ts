@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CaseRun, EvalCheck, EvalSuite } from "@/lib/evals/types";
-import { FIXTURES, FIXTURE_NOW, type Fixture } from "@/lib/heartbeat/fixtures";
+import { FIXTURES, FIXTURE_NOW, fixtureChurchStore, type Fixture } from "@/lib/heartbeat/fixtures";
 import { BEAT_MODEL, callBeatModel, type BeatModel } from "@/lib/heartbeat/model";
 import { BEAT_SYSTEM_PROMPT, renderBeatInput } from "@/lib/heartbeat/prompt";
 import { decide } from "@/lib/heartbeat/rules";
@@ -75,9 +75,10 @@ export const describeBeat = (output: BeatOutput): string => {
 /** One beat of a fixture, with the model's own answer kept for reading. */
 export async function runHeartbeatCase(f: Fixture, callModel: BeatModel): Promise<CaseRun> {
   let raw: unknown = undefined;
-  const output = await runBeat(f.brief, FIXTURE_NOW, {
+  const output = await runBeat(f.brief, f.now ?? FIXTURE_NOW, {
     trigger: f.trigger,
     callModel: async (input) => (raw = await callModel(input)),
+    churchStore: fixtureChurchStore(f),
   });
   return { output: describeBeat(output), raw, checks: beatChecks(output), gradable: output.meta.modelCalled };
 }

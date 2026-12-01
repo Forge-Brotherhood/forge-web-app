@@ -129,6 +129,16 @@ test("rules first: which fixtures need the model at all", () => {
     "memorize-practice": true,
     "memorize-review": true,
     "step-grow": true,
+    // Church news is never itself a reason to call the model: these need it for the goal alone.
+    "church-invite-groups": true,
+    "church-care-mode": false,
+    "church-stale-read": true,
+    "church-raised-last-week": true,
+    "church-raise-off": true,
+    // Without the church loaded, a beat with no goals has nothing to decide.
+    "church-nativity-general": false,
+    "church-nativity-luke-goal": false,
+    "church-nativity-care": false,
   });
   assert.equal(decide(fixture("grieving").brief, FIXTURE_NOW, "app_open").mode, "care");
   assert.equal(decide(fixture("stale-9-days").brief, FIXTURE_NOW, "app_open").mode, "gentle");

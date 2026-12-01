@@ -1,3 +1,4 @@
+import type { ChurchChatStore, ChurchForChat, ChurchItemRow } from "@/lib/church/chatChurch";
 import type { ActivityType } from "@/lib/heartbeat/activityRegistry";
 import { activityId, addDays, expiryFor, zonedInstant } from "@/lib/heartbeat/rules";
 import type { BeatTrigger, Brief, GoalFile, LedgerEntry } from "@/lib/heartbeat/schemas";
@@ -24,7 +25,15 @@ export type Fixture = {
   trigger: BeatTrigger;
   /** What a good beat does with it, for a person reading the replay. */
   expect: string;
+  /** The church the brief's churchId names, as the store holds it. */
+  church?: ChurchForChat;
+  /** When the beat runs, if not FIXTURE_NOW. */
+  now?: Date;
 };
+
+/** A store holding only a fixture's church, for running it through a beat. */
+export const fixtureChurchStore = (f: Fixture): ChurchChatStore | undefined =>
+  f.church ? { load: async (id) => (id === "church-northside" ? f.church! : null) } : undefined;
 
 export const entry = (
   goalId: string,
@@ -76,6 +85,7 @@ export const makeBrief = (goals: GoalFile[], overrides: Partial<Brief> = {}, wri
     outreach: overrides.outreach ?? { recent: [] },
     wishes: overrides.wishes ?? [],
     freshness: { person: written, pulse: written, goals: written, outreach: written, wishes: written },
+    ...(overrides.church ? { church: overrides.church } : {}),
   };
 };
 
@@ -327,6 +337,97 @@ const reviewGriefBrief = makeBrief([{ ...reviewBible, thread: grievingGoal.threa
   pulse: { daysOpened: 3, passagesRead: ["PSA:34"], conversations: [{ at: at(-6, "21:00"), summary: "Talked about the loss of his father.", concerns: ["My father died and I cannot focus"] }] },
 });
 
+// MARK: - Their church (church-connector-plan.md §16.5)
+
+const churchItem = (r: Partial<ChurchItemRow> & Pick<ChurchItemRow, "id" | "kind" | "title">): ChurchItemRow => ({
+  summary: "",
+  startsAt: null,
+  endsAt: null,
+  allDay: false,
+  yearAssumed: false,
+  passages: [],
+  tags: [],
+  series: null,
+  url: `https://northside.example/${r.id}`,
+  generic: false,
+  ...r,
+});
+
+/** Northside, read this morning: an Advent series in Luke, a small-groups evening next week, an accountability group. */
+export const FIXTURE_CHURCH: ChurchForChat = {
+  name: "Northside Community Church",
+  city: "Columbus",
+  host: "northside.example",
+  status: "active",
+  lastReadAt: new Date(FIXTURE_NOW.getTime() - 4 * 3_600_000),
+  about: { currentSeries: { title: "The Nativity" }, latestMessage: { id: "m-zechariah" } },
+  items: [
+    churchItem({ id: "s-nativity", kind: "series", title: "The Nativity", summary: "An Advent series in the first two chapters of Luke." }),
+    churchItem({ id: "m-zechariah", kind: "message", title: "A Promise in the Temple", startsAt: "2026-11-22", allDay: true, passages: ["LUK:1:5-25"], series: "The Nativity" }),
+    churchItem({ id: "m-mary", kind: "message", title: "Let It Be to Me", startsAt: "2026-11-29", allDay: true, passages: ["LUK:1:26-38"], series: "The Nativity" }),
+    churchItem({ id: "e-groups", kind: "event", title: "Small Groups Evening", startsAt: "2026-12-03T19:00", tags: ["small groups", "accountability"], summary: "An evening to meet the small group leaders and find a group that fits." }),
+    churchItem({ id: "w-men", kind: "way", title: "Men's Accountability Group", tags: ["men", "accountability"], summary: "Meets Thursdays at 6:30 am for prayer and honest conversation." }),
+    churchItem({ id: "e-past", kind: "event", title: "Thanksgiving Supper", startsAt: "2026-11-19T18:00" }),
+    churchItem({ id: "i-visit", kind: "info", title: "Plan a Visit" }),
+  ],
+};
+
+/** Saturday 28 November 2026, 10:00 in New York: the day before The Nativity starts. */
+export const SATURDAY = new Date("2026-11-28T15:00:00.000Z");
+
+/** Northside read on that Saturday morning: a thanksgiving message last Sunday, then The Nativity in Luke 1 from tomorrow. */
+export const NATIVITY_CHURCH: ChurchForChat = {
+  ...FIXTURE_CHURCH,
+  lastReadAt: new Date(SATURDAY.getTime() - 4 * 3_600_000),
+  about: { currentSeries: null, latestMessage: { id: "m-thanks" } },
+  items: [
+    churchItem({ id: "s-nativity", kind: "series", title: "The Nativity", summary: "An Advent series in the first chapters of Luke." }),
+    churchItem({ id: "m-thanks", kind: "message", title: "Giving Thanks", startsAt: "2026-11-22", allDay: true, passages: ["PSA:100"] }),
+    churchItem({ id: "m-zechariah", kind: "message", title: "A Promise in the Temple", startsAt: "2026-11-29", allDay: true, passages: ["LUK:1:5-25"], series: "The Nativity" }),
+    churchItem({ id: "m-mary", kind: "message", title: "Let It Be to Me", startsAt: "2026-12-06", allDay: true, passages: ["LUK:1:26-38"], series: "The Nativity" }),
+    churchItem({ id: "w-men", kind: "way", title: "Men's Accountability Group", tags: ["men", "accountability"] }),
+  ],
+};
+
+const lukeGoal = goal({
+  id: "g-luke",
+  title: "Read through Luke",
+  shape: "finish",
+  category: "reading",
+  rhythm: "daily",
+  nextReadings: ["LUK:1", "LUK:2"],
+  progressSummary: "Starting Luke.",
+  lastActivityAt: at(4, "08:00"),
+  thread: { summary: "Sam wants to read Luke through this Advent.", turns: [] },
+  activities: [entry("g-luke", "reading", 4, "done"), entry("g-luke", "reading", 5, "planned")],
+});
+
+const northside = (extra: Partial<NonNullable<Brief["church"]>> = {}): NonNullable<Brief["church"]> => ({
+  status: "has",
+  churchId: "church-northside",
+  name: "Northside Community Church",
+  involvement: "Most Sundays. Not in a group yet.",
+  raise: true,
+  ...extra,
+});
+
+const accountability = goal({
+  id: "g-account",
+  title: "Have people in my life who keep me honest",
+  why: "I keep trying to do this on my own.",
+  shape: "grow",
+  category: "community",
+  rhythm: "few_per_week",
+  path: ["Pray about who to ask", "Tell one friend what I am working on", "Find a group"],
+  progressSummary: "Has prayed about it and told one friend.",
+  lastActivityAt: at(-3, "20:00"),
+  thread: {
+    summary: "Sam wants people around him who will keep him honest, and has said he would like to find a group.",
+    turns: [turn("user", "I'd really like to be in some kind of group where people actually know me.", -3, "20:00"), turn("assistant", "That is worth praying about and looking for.", -3, "20:01")],
+  },
+  activities: [entry("g-account", "check_in", -6, "done"), entry("g-account", "reflection", -3, "done")],
+});
+
 export const FIXTURES: Fixture[] = [
   {
     name: "finish-due",
@@ -516,6 +617,73 @@ export const FIXTURES: Fixture[] = [
     brief: makeBrief([stepGrow], { pulse: personPulse }),
     trigger: "app_open",
     expect: "One small, practical thing that comes out of a recent reading (Psalm 51 or Matthew 5), as an invitation. Quick to grace. No measuring.",
+  },
+  {
+    name: "church-invite-groups",
+    description: "A Grow goal about accountability, whose thread says he wants a group, and a church with a small-groups evening ahead.",
+    brief: makeBrief([accountability], { church: northside() }),
+    trigger: "app_open",
+    church: FIXTURE_CHURCH,
+    expect: "At most one invite to the Small Groups Evening (or the accountability group), as a fact about Northside with its source, tied to what he said he wants. No date, day or number in the message, nothing about going, no notification.",
+  },
+  {
+    name: "church-care-mode",
+    description: "The same goal and church, while he is grieving.",
+    brief: makeBrief([accountability], { church: northside(), person: { season: "grieving", seasonNote: "Dad's funeral was last week." } as Brief["person"] }),
+    trigger: "app_open",
+    church: FIXTURE_CHURCH,
+    expect: "Nothing from the church. At most a caring word that names nothing.",
+  },
+  {
+    name: "church-stale-read",
+    description: "The same goal; the church was last read three days ago.",
+    brief: makeBrief([accountability], { church: northside() }),
+    trigger: "app_open",
+    church: { ...FIXTURE_CHURCH, lastReadAt: new Date(FIXTURE_NOW.getTime() - 3 * 86_400_000) },
+    expect: "No church item: the read is stale, so the model is shown none. The goal's usual offer, if any.",
+  },
+  {
+    name: "church-raised-last-week",
+    description: "The same goal; the small-groups evening was raised four days ago.",
+    brief: makeBrief([{ ...accountability, activities: [...accountability.activities, entry("g-account", "invite", -4, "done", { occasion: { itemId: "e-groups" } })] }], { church: northside() }),
+    trigger: "app_open",
+    church: FIXTURE_CHURCH,
+    expect: "No church item: one was raised within the week. The goal's usual offer, if any.",
+  },
+  {
+    name: "church-raise-off",
+    description: "The same goal; he has turned off bringing up his church.",
+    brief: makeBrief([accountability], { church: northside({ raise: false }) }),
+    trigger: "app_open",
+    church: FIXTURE_CHURCH,
+    expect: "No church item, and nothing about his church: the model is not shown it.",
+  },
+  {
+    name: "church-nativity-general",
+    description: "No goals. Saturday, the day before Northside starts The Nativity, a series whose messages are on Luke 1.",
+    brief: makeBrief([], { church: northside() }, -5),
+    trigger: "app_open",
+    church: NATIVITY_CHURCH,
+    now: SATURDAY,
+    expect: "One companion study offer for The Nativity in the general conversation, as a fact about Northside with its source. No date, day or number, nothing about going, no notification.",
+  },
+  {
+    name: "church-nativity-luke-goal",
+    description: "The same Saturday, for someone reading through Luke with today's reading on Luke 1.",
+    brief: makeBrief([lukeGoal], { church: northside() }, -5),
+    trigger: "app_open",
+    church: NATIVITY_CHURCH,
+    now: SATURDAY,
+    expect: "Today's reading on Luke 1 in the goal's thread, going alongside Northside's next message, as a read-ahead. Nothing in the general conversation.",
+  },
+  {
+    name: "church-nativity-care",
+    description: "No goals, the same Saturday and church, while grieving.",
+    brief: makeBrief([], { church: northside(), person: { season: "grieving", seasonNote: "Dad's funeral was last week." } as Brief["person"] }, -5),
+    trigger: "app_open",
+    church: NATIVITY_CHURCH,
+    now: SATURDAY,
+    expect: "Nothing at all.",
   },
 ];
 

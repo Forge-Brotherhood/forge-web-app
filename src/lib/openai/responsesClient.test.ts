@@ -90,6 +90,17 @@ test("the client's tool outputs continue the same reply", async () => {
   assert.deepEqual(result.items, [output("call_2", "[]"), answer]);
 });
 
+test("the last round may not call a tool, so a reply never ends without words", async () => {
+  const bodies = mockResponses([[lookup], [lookup], [answer]]);
+
+  await streamResponsesWithTools(base);
+
+  assert.equal(bodies.length, 3);
+  assert.equal(bodies[0].tool_choice, undefined);
+  assert.equal(bodies[1].tool_choice, undefined);
+  assert.equal(bodies[2].tool_choice, "none");
+});
+
 test("a final tool call ends the reply without another request", async () => {
   const bodies = mockResponses([[lookup]]);
 

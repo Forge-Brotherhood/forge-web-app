@@ -1,3 +1,4 @@
+import type { BeatChurch } from "@/lib/church/beatChurch";
 import type { GoalRhythm } from "@/lib/goals/goalTypes";
 import { ACTIVITY_REGISTRY, NOTE_PREFIX, excerptKey, type ActivityType } from "@/lib/heartbeat/activityRegistry";
 import { HEADS_UP_AHEAD_MINUTES, HEADS_UP_WINDOW_MS } from "@/lib/heartbeat/config";
@@ -378,6 +379,94 @@ export const assessGoal = (
   };
 };
 
+// MARK: - Their church
+
+/** Church news is raised at most once in this many days. */
+export const CHURCH_RAISE_GAP_DAYS = 7;
+
+export type ChurchState = {
+  /** Whether this beat may raise anything of their church. When false the model is shown none of it. */
+  canRaise: boolean;
+  /** Why not, as a code. */
+  why?: "no_church" | "care_or_gentle" | "raise_off" | "stale_read" | "raised_recently";
+  /** Friday evening to Sunday morning before a known passage, or Sunday afternoon to Tuesday after a known message. */
+  sunday: "ahead" | "after" | "none";
+  name?: string;
+  host?: string | null;
+  /** The items handed to this beat. Empty unless `canRaise`. */
+  items: BeatChurch["items"];
+  /** The message a read-ahead and a stay-with-Sunday go with, when handed to this beat. */
+  nextMessageId?: string;
+  latestMessageId?: string;
+  /** Series a companion study may be offered for. Empty unless `canRaise`. */
+  companions: BeatChurch["companions"];
+};
+
+/** The general conversation's id in activity ids (general:<type>:<date>) and in the beat's own bookkeeping. */
+export const GENERAL_ID = "general";
+
+/**
+ * The general conversation as the rules read a goal: its thread, ledger and open loops, with no title,
+ * path or rhythm of its own. It never posts on its own account, only church moves (§17.3).
+ */
+export const generalGoalFile = (brief: Brief): GoalFile => ({
+  id: GENERAL_ID,
+  title: "",
+  shape: "finish",
+  category: "other",
+  rhythm: "weekly",
+  path: [],
+  progressSummary: "",
+  thread: brief.general?.thread ?? { turns: [] },
+  activities: brief.general?.activities ?? [],
+  openLoops: brief.general?.openLoops ?? [],
+  relatedMemory: [],
+  noteExcerpts: [],
+});
+
+/** The newest ledger entry with an occasion or an invite: when church news was last raised, as a local day. */
+export const lastRaisedDay = (brief: Brief): string | undefined =>
+  [...brief.goals.flatMap((g) => g.activities), ...(brief.general?.activities ?? [])]
+    .filter((a) => a.occasion || a.type === "invite" || a.type === "companion")
+    .map((a) => (a.postedAt ? localParts(new Date(a.postedAt), brief.person.timezone).date : a.scheduledFor))
+    .sort()
+    .pop();
+
+export const churchState = (brief: Brief, church: BeatChurch | null, today: LocalParts, careOrGentle: boolean): ChurchState => {
+  const m = today.minutes;
+  const sunday: ChurchState["sunday"] = !church
+    ? "none"
+    : church.nextPassageKnown && ((today.weekday === 5 && m >= 17 * 60) || today.weekday === 6 || (today.weekday === 0 && m < 9 * 60))
+      ? "ahead"
+      : church.latestKnown && ((today.weekday === 0 && m >= 13 * 60) || today.weekday === 1 || today.weekday === 2)
+        ? "after"
+        : "none";
+  const last = lastRaisedDay(brief);
+  const why: ChurchState["why"] = !church
+    ? "no_church"
+    : careOrGentle
+      ? "care_or_gentle"
+      : brief.church?.raise === false
+        ? "raise_off"
+        : church.stale
+          ? "stale_read"
+          : last && daysBetween(last, today.date) < CHURCH_RAISE_GAP_DAYS
+            ? "raised_recently"
+            : undefined;
+  return why
+    ? { canRaise: false, why, sunday, items: [], companions: [] }
+    : {
+        canRaise: true,
+        sunday,
+        name: church!.name,
+        host: church!.host,
+        items: church!.items,
+        ...(church!.nextMessageId ? { nextMessageId: church!.nextMessageId } : {}),
+        ...(church!.latestMessageId ? { latestMessageId: church!.latestMessageId } : {}),
+        companions: church!.companions,
+      };
+};
+
 // MARK: - The decision
 
 export type BeatMode =
@@ -405,6 +494,12 @@ export type Decision = {
   wordGoalIds: string[];
   budget: { notificationsLeft: number; activitiesLeft: number };
   needsModel: boolean;
+  /** Their church, for this beat. Church news alone calls the model only for a timely move in the general conversation. */
+  church: ChurchState;
+  /** The general conversation, when church moves may be made there. */
+  general?: GoalState;
+  /** A church move is timely in the general conversation: a Sunday window with its message, or a companion study. */
+  generalDue: boolean;
 };
 
 /** Activities already on a given day, across goals. A cancelled or ignored-and-expired plan does not count. */
@@ -415,14 +510,14 @@ export const notificationsOn = (brief: Brief, date: string): number =>
   brief.outreach.recent.filter((o) => localParts(new Date(o.at), brief.person.timezone).date === date).length;
 
 /** Rules first: is anything due, is the next few days planned, is there budget. No model, no key. */
-export const decide = (brief: Brief, now: Date, trigger: BeatTrigger, options: { headsUp?: boolean } = {}): Decision => {
+export const decide = (brief: Brief, now: Date, trigger: BeatTrigger, options: { headsUp?: boolean; church?: BeatChurch | null } = {}): Decision => {
   const { tier } = stalenessOf(brief, now);
   const careMode = isCareMode(brief);
   const today = localParts(now, brief.person.timezone);
   const headsUp = options.headsUp ?? false;
   const goals = brief.goals.map((g) => assessGoal(brief, g, now, today, headsUp ? HEADS_UP_AHEAD_MINUTES : 0));
-  const postedToday = brief.goals.reduce(
-    (n, g) => n + g.activities.filter((a) => a.postedAt && localParts(new Date(a.postedAt), brief.person.timezone).date === today.date).length,
+  const postedToday = [...brief.goals.map((g) => g.activities), brief.general?.activities ?? []].reduce(
+    (n, activities) => n + activities.filter((a) => a.postedAt && localParts(new Date(a.postedAt), brief.person.timezone).date === today.date).length,
     0
   );
   const budget = {
@@ -467,7 +562,18 @@ export const decide = (brief: Brief, now: Date, trigger: BeatTrigger, options: {
             s.needsPlan
         );
 
-  return { staleness: tier, careMode, mode, today, trigger, headsUp, canPost, goals, wordGoalIds, budget, needsModel };
+  // Care or gentle mode, or a brief too old to act on: church news waits.
+  const church = churchState(brief, options.church ?? null, today, careMode || tier === "gentle" || tier === "lapsed");
+  // The general conversation is open to church moves (§17.3), and to a check-in planned for someone looking for a church
+  // (§18.4), so a beat with no goal due runs only when one of those is timely.
+  const looking = brief.church?.status === "looking" && Boolean(brief.general);
+  const general = church.canRaise || looking ? assessGoal(brief, generalGoalFile(brief), now, today) : undefined;
+  const timely =
+    (church.canRaise &&
+      ((church.sunday === "ahead" && Boolean(church.nextMessageId)) || (church.sunday === "after" && Boolean(church.latestMessageId)) || church.companions.length > 0)) ||
+    (looking && Boolean(general?.dueTypes.includes("check_in")));
+  const generalDue = Boolean(general) && mode === "normal" && postsAllowed && !general!.postedToday && !general!.recentContact && timely;
+  return { staleness: tier, careMode, mode, today, trigger, headsUp, canPost, goals, wordGoalIds, budget, needsModel: needsModel || generalDue, church, general, generalDue };
 };
 
 // MARK: - When to look again

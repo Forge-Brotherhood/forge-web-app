@@ -64,3 +64,17 @@ test("the same slot twice in a request, or more than three, is refused", () => {
   const results = run([slot("check_in", "2026-11-24"), slot("check_in", "2026-11-24"), slot("prayer", "2026-11-24"), slot("check_in", "2026-11-25"), slot("prayer", "2026-11-25")]);
   assert.deepEqual(results.map(reason), [undefined, "already_scheduled", undefined, undefined, "too_many"]);
 });
+
+test("without a goal, only a check-in with a note, and only for someone looking for a church (§18.4)", () => {
+  const runner = (churchStatus?: string) => createActivityToolRunner({ goalIds: ["g1"], goals, today, churchStatus });
+  const call = (r: ReturnType<typeof runner>, args: object) => r({ callId: "c", name: "schedule_activity", argumentsJson: JSON.stringify(args) });
+  const visit = { type: "check_in", date: "2026-11-28", note: "Before Sunday: the visit to Grace Chapel" };
+  const ok = call(runner("looking"), visit);
+  assert.equal(ok.output, '{"ok":true}');
+  assert.equal(ok.event?.activity.id, "general:check_in:2026-11-28");
+  assert.equal(ok.event?.activity.goalId, undefined);
+  assert.equal(reason(call(runner("looking"), { ...visit, note: undefined })), "general_check_in_with_note_only");
+  assert.equal(reason(call(runner("looking"), { ...visit, type: "prayer" })), "general_check_in_with_note_only");
+  assert.equal(reason(call(runner("not_now"), visit)), "goal_required");
+  assert.equal(reason(call(runner(), visit)), "goal_required");
+});

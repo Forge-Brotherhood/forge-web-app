@@ -16,6 +16,11 @@ import {
   type GoalShape,
 } from "@/lib/goals/goalTypes";
 import { STUDY_NOTE_SOURCE, checkFamilyTree, checkTimeline, tableProblem } from "@/lib/guide/studyCards";
+import { parseReadingRef } from "@/lib/bible/refKey";
+import type { FoundPlace } from "@/lib/chat/tools/churchTools";
+import { KIND_LABEL, occasionLine, passagesInWords, readsPassage, sourceHost, type HandedOut } from "@/lib/church/chatChurch";
+
+export { parseReadingRef };
 
 /**
  * Inline UI blocks for the Bible guide ("adaptive UI").
@@ -47,6 +52,9 @@ export const GUIDE_BLOCK_KINDS = [
   "timeline",
   "family_tree",
   "table",
+  "church_card",
+  "church_item",
+  "church_list",
 ] as const;
 export type GuideBlockKind = (typeof GUIDE_BLOCK_KINDS)[number];
 
@@ -60,7 +68,6 @@ export const HEARTBEAT_ONLY_BLOCK_KINDS: readonly GuideBlockKind[] = ["recap_car
 export const SHOW_BLOCK_TOOL_NAME = "show_block";
 
 const MAX_PASSAGE_VERSES = 6;
-const MAX_READING_CHAPTERS = 10;
 const MAX_COMPARE_VERSES = 3;
 const MAX_MODEL_MAP_PLACES = 8;
 const MAX_COMPARE_TRANSLATIONS = 3;
@@ -125,6 +132,7 @@ export type GuideBlock =
       fallback_text: string;
       title?: string;
       body: string;
+      occasion?: Occasion;
     }
   | {
       id: string;
@@ -218,6 +226,8 @@ export type GuideBlock =
       how?: string;
       /** Reading goals: what to read. The app builds the schedule from it. */
       reading?: GoalReading;
+      /** A companion study: the church series it reads alongside. The goal it makes keeps `itemId`. */
+      occasion?: Occasion;
     }
   | {
       id: string;
@@ -256,6 +266,7 @@ export type GuideBlock =
       focus?: string;
       /** The activity this card belongs to, when a heartbeat beat posted it. */
       activityId?: string;
+      occasion?: Occasion;
     }
   | {
       id: string;
@@ -267,6 +278,7 @@ export type GuideBlock =
       /** The one question to write on, in the Guide's words. */
       prompt: string;
       activityId?: string;
+      occasion?: Occasion;
     }
   /**
    * An offer to keep writing about what came out of the conversation. The app makes the journal
@@ -382,7 +394,64 @@ export type GuideBlock =
       columns: string[];
       /** Each row has exactly one cell per column; `section` starts a new heading at that row. */
       rows: Array<{ section?: string; cells: string[] }>;
-    };
+    }
+  /**
+   * A church to confirm as the person's home church. The model names only a place; every fact on the
+   * card is filled here from what the app's find_church search returned in the same request.
+   */
+  | {
+      id: string;
+      kind: "church_card";
+      v: 1;
+      fallback_text: string;
+      mode: "confirm";
+      placeId: string;
+      name: string;
+      address?: string;
+      city?: string;
+      region?: string;
+      country?: string;
+      website?: string;
+    }
+  /**
+   * One thing the person's church is teaching or doing. The model names only an item it was handed in
+   * this request; every fact is filled here from the stored item.
+   */
+  | {
+      id: string;
+      kind: "church_item";
+      v: 1;
+      fallback_text: string;
+      itemId: string;
+      itemKind: string;
+      /** "Series", "Message", "Event" or "Get involved". */
+      kindLabel: string;
+      title: string;
+      /** A feed title that is only a service name ("Sunday Service 11/29"). */
+      generic?: true;
+      /** "YYYY-MM-DD", a local "YYYY-MM-DDTHH:MM", or an instant with Z. */
+      startsAt?: string;
+      endsAt?: string;
+      allDay: boolean;
+      /** The church's page gave no year; the reader chose it. */
+      yearAssumed?: true;
+      passages?: RefLink[];
+      summary?: string;
+      url?: string;
+      /** The site it was read from, e.g. "northside.example". */
+      source?: string;
+      churchName: string;
+    }
+  | ChurchListBlock;
+
+/**
+ * Churches near the person, for someone looking (church-connector-plan.md §18.4): up to five places from
+ * the app's own search in this request, as the search ordered them. The app adds distances itself.
+ */
+export type ChurchListBlock = { id: string; kind: "church_list"; v: 1; fallback_text: string; places: FoundPlace[] };
+
+/** A church item a card is offered alongside, and its line: "Alongside The Nativity at Northside". */
+export type Occasion = { itemId: string; line: string };
 
 /** Keep only kinds this server knows; unknown kinds from newer clients are ignored. */
 export const parseClientBlockKinds = (kinds: string[] | undefined): GuideBlockKind[] =>
@@ -410,6 +479,12 @@ const treeId = z
   .toLowerCase()
   .regex(/^[a-z0-9-]{1,24}$/, "ids are 1 to 24 lowercase letters, digits or hyphens");
 
+/** A church item named as a card's occasion; an empty placeholder is no occasion. */
+const occasionArg = z
+  .object({ itemId: z.string().trim().max(64).nullish() })
+  .nullish()
+  .transform((o) => (o?.itemId ? { itemId: o.itemId } : undefined));
+
 const showBlockArgsSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("passage_card"),
@@ -420,6 +495,7 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
     kind: z.literal("prayer_card"),
     title: optionalText(80),
     body: z.string().trim().min(20).max(1200),
+    occasion: occasionArg,
   }),
   z.object({
     kind: z.literal("cross_refs"),
@@ -481,6 +557,7 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
     category: z.enum(GOAL_CATEGORIES),
     how: optionalText(200),
     reading: goalReadingSchema,
+    occasion: occasionArg,
   }),
   z.object({
     kind: z.literal("goal_path"),
@@ -502,11 +579,13 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
     goalId: z.string().trim().min(1).max(128),
     ref_key: z.string().trim().min(1).max(30),
     focus: optionalText(120),
+    occasion: occasionArg,
   }),
   z.object({
     kind: z.literal("prompt_card"),
     goalId: z.string().trim().min(1).max(128),
     prompt: z.string().trim().min(10).max(280),
+    occasion: occasionArg,
   }),
   z.object({
     kind: z.literal("journal_card"),
@@ -589,6 +668,19 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
       .array(z.object({ cells: z.array(z.string().trim().max(80)), section: optionalText(20) }))
       .min(1)
       .max(14),
+  }),
+  z.object({
+    kind: z.literal("church_card"),
+    placeId: z.string().trim().min(1).max(300),
+    mode: z.literal("confirm").nullish(),
+  }),
+  z.object({
+    kind: z.literal("church_item"),
+    itemId: z.string().trim().min(1).max(64),
+  }),
+  z.object({
+    kind: z.literal("church_list"),
+    placeIds: z.array(z.string().trim().min(1).max(300)).min(1).max(5),
   }),
 ]);
 
@@ -748,6 +840,16 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
         },
       },
       focus: { type: "string", description: "family_tree only, optional: the id of the person the question is about." },
+      placeId: { type: "string", description: "church_card only: the placeId of one place from this turn's find_church results." },
+      placeIds: { type: "array", items: { type: "string" }, description: "church_list only: 1 to 5 placeIds from this turn's find_church results, in the order the results gave them." },
+      itemId: { type: "string", description: "church_item only: the itemId of one item of their church you were given in this reply (the church headline or look_up_church)." },
+      occasion: {
+        type: "object",
+        description:
+          "reading_card, prompt_card and prayer_card, optional: when the card goes alongside something of their church, the itemId of that item (given in this reply). A reading_card with an occasion must read one of that item's passages, its refKey as given.",
+        properties: { itemId: { type: "string" } },
+      },
+      mode: { type: "string", enum: ["confirm"], description: "church_card only: confirm." },
       columns: {
         type: "array",
         description: "table only: 2 to 6 column headers, each under 24 characters. The first may be empty when the first column holds row labels.",
@@ -820,6 +922,12 @@ export const buildUiBlocksSystemPrompt = (kinds: GuideBlockKind[], passage: Pass
       "- family_tree: when how people are related matters to the answer (how Jacob is related to Abraham, who Ruth's great-grandson was, the Herods), and whenever the user asks about a genealogy or a list of names, even when they ask why it is there (why Ruth ends with names, why Matthew begins with them): show that line as a family_tree and explain its point in your prose. Give a title and 2 to 30 people, each with a short id, their name, their parents (up to 2 ids) and spouses (ids) as the Bible states them; mark a concubine or servant-wife as secondary with a short note such as Sarah's servant. Add a ref_key for a person where a verse names them or tells their key moment, and give focus as the id of the person the question is about. Include only people the Bible names and relationships it states; never invent a person, a name or a link, and leave out people who do not help the answer. Keep a branching family to at most 8 generations. For a genealogy such as Ruth 4 or Matthew 1, give one person per generation with their parent, plus a wife only where the text names her. Do not walk through the family in your prose as well.",
     table:
       "- table: only to compare two or more things across two or more qualities (the four Gospels, the feasts of Leviticus 23, the kings of Judah and Israel). Never for a plain list of items or steps; use prose for that. Give a title, columns (2 to 6 headers; the first may be empty when it holds row labels) and 1 to 14 rows with exactly one short cell per column; add section to a row to start a group. Two columns make a fact sheet of labels and values. Write verse references in cells as plain text (Leviticus 23:5), never quoted Scripture. Do not repeat the table in your prose; say in a sentence what to notice.",
+    church_item:
+      "- church_item: when you tell them about one thing their church is teaching or doing (a series, a message, an event, a way to get involved) that they asked about or that answers what they asked. Give the itemId of one item you were given in this reply. The app shows the facts (title, when, summary, where it was read) and a link, so do not repeat them in your prose. One church item per reply.",
+    church_list:
+      "- church_list: after find_church for churches near them, to show the places found, in the order the results gave them (nearest first). Give their placeIds. The app shows each with its address and website; never rank them, call one the best or say you know what they are like.",
+    church_card:
+      "- church_card: after find_church, to show the church the user named so they can confirm it is theirs. Give the placeId of the one place in the results that best fits what they said, and mode confirm. The app fills in the name, address and website and asks them to confirm, so do not repeat those in your prose, and never say it is their church until they confirm. Never for a place that was not in the results.",
   };
   const placesList = kinds.includes("map_card") ? describePassagePlaces(passage) : "";
   const routesList = kinds.includes("map_card") ? describeRoutes(passage) : "";
@@ -862,31 +970,6 @@ const displayReference = (ref: ParsedRefKey): string => {
   if (ref.verseStart === undefined) return `${book} ${ref.chapter}`;
   const range = ref.verseEnd === ref.verseStart ? `${ref.verseStart}` : `${ref.verseStart}-${ref.verseEnd}`;
   return `${book} ${ref.chapter}:${range}`;
-};
-
-/**
- * A reading the app can open: a chapter (NUM:14), a run of chapters (NUM:14-16) or a verse range
- * (PSA:23:1-6). Returns the canonical key and the words for it ("Numbers 14 to 16").
- */
-export const parseReadingRef = (raw: string): { refKey: string; reference: string } | null => {
-  const m = raw.trim().toUpperCase().match(/^([1-3]?[A-Z]{2,3}):(\d{1,3})(?:-(\d{1,3})|:(\d{1,3})(?:-(\d{1,3}))?)?$/);
-  if (!m) return null;
-  const book = getBookDisplayNameFromCode(m[1]);
-  const chapter = Number(m[2]);
-  if (!book || chapter < 1) return null;
-  if (m[3]) {
-    const last = Number(m[3]);
-    if (last <= chapter || last - chapter + 1 > MAX_READING_CHAPTERS) return null;
-    return { refKey: `${m[1]}:${chapter}-${last}`, reference: `${book} ${chapter} to ${last}` };
-  }
-  if (m[4]) {
-    const first = Number(m[4]);
-    const last = m[5] ? Number(m[5]) : first;
-    if (first < 1 || last < first) return null;
-    const verses = last === first ? `${first}` : `${first}-${last}`;
-    return { refKey: `${m[1]}:${chapter}:${verses}`, reference: `${book} ${chapter}:${verses}` };
-  }
-  return { refKey: `${m[1]}:${chapter}`, reference: `${book} ${chapter}` };
 };
 
 /**
@@ -1014,6 +1097,10 @@ export async function resolveShowBlockCall(args: {
   goalShapes?: Record<string, GoalShape>;
   /** The excerpts of the user's own notes that are in the brief. A note_recall card may quote only one of these. */
   noteExcerpts?: string[];
+  /** The places the app's find_church search returned in this request, by place id. A church card may show only one of these. */
+  churchPlaces?: Map<string, FoundPlace>;
+  /** The church items handed to the model in this request. A church item card or an occasion may name only one of these. */
+  handedOut?: HandedOut;
 }): Promise<ShowBlockResult> {
   let raw: unknown;
   try {
@@ -1031,9 +1118,88 @@ export async function resolveShowBlockCall(args: {
     return { ok: false, reason: `kind ${input.kind} is not available` };
   }
 
+  /** The occasion line for a card, or why it is refused. */
+  const occasionFor = (o: { itemId: string } | undefined): { occasion?: Occasion; refused?: string } => {
+    if (!o) return {};
+    const item = args.handedOut?.items.get(o.itemId);
+    if (!item) return { refused: "occasion.itemId is not a church item you were given in this reply" };
+    return { occasion: { itemId: item.id, line: occasionLine(item, args.handedOut!.church.name) } };
+  };
+
+  if (input.kind === "church_item") {
+    const item = args.handedOut?.items.get(input.itemId);
+    if (!item) return { ok: false, reason: "itemId is not a church item you were given in this reply" };
+    const church = args.handedOut!.church;
+    const passages = item.passages.map((p) => toRefLink(p)).filter((l): l is RefLink => Boolean(l));
+    const source = sourceHost(item, church);
+    const label = KIND_LABEL[item.kind] ?? "From your church";
+    return {
+      ok: true,
+      block: {
+        id: args.blockId,
+        kind: "church_item",
+        v: 1,
+        itemId: item.id,
+        itemKind: item.kind,
+        kindLabel: label,
+        title: item.title,
+        ...(item.generic ? { generic: true as const } : {}),
+        ...(item.startsAt ? { startsAt: item.startsAt } : {}),
+        ...(item.endsAt ? { endsAt: item.endsAt } : {}),
+        allDay: item.allDay,
+        ...(item.yearAssumed ? { yearAssumed: true as const } : {}),
+        ...(passages.length ? { passages } : {}),
+        ...(item.summary ? { summary: item.summary } : {}),
+        ...(item.url ? { url: item.url } : {}),
+        ...(source ? { source } : {}),
+        churchName: church.name,
+        fallback_text: truncate(
+          [`${label} at ${church.name}: ${item.title}.`, item.startsAt ? `When: ${item.startsAt}.` : "", item.passages.length ? `${passagesInWords(item.passages).join("; ")}.` : "", item.summary, source ? `From ${source}.` : ""]
+            .filter(Boolean)
+            .join(" "),
+          2000
+        ),
+      },
+    };
+  }
+
+  if (input.kind === "church_list") {
+    const places = [...new Set(input.placeIds)].map((id) => args.churchPlaces?.get(id));
+    if (places.some((p) => !p)) return { ok: false, reason: "a placeId is not one of this turn's find_church results" };
+    const found = places as FoundPlace[];
+    return {
+      ok: true,
+      block: {
+        id: args.blockId,
+        kind: "church_list",
+        v: 1,
+        places: found,
+        fallback_text: truncate(`Churches near you: ${found.map((p) => `${p.name}${p.address ? `, ${p.address}` : ""}`).join("; ")}.`, 2000),
+      },
+    };
+  }
+
+  if (input.kind === "church_card") {
+    const place = args.churchPlaces?.get(input.placeId);
+    if (!place) return { ok: false, reason: "placeId is not one of this turn's find_church results" };
+    return {
+      ok: true,
+      block: {
+        id: args.blockId,
+        kind: "church_card",
+        v: 1,
+        mode: "confirm",
+        ...place,
+        fallback_text: truncate(`Is this your church? ${place.name}${place.address ? `, ${place.address}` : place.city ? `, ${place.city}` : ""}.`, 2000),
+      },
+    };
+  }
+
   if (input.kind === "goal_proposal") {
     const { reading, refused } = checkGoalReading(input.reading);
     if (refused) return { ok: false, reason: refused };
+    const { occasion, refused: occasionRefused } = occasionFor(input.occasion);
+    if (occasionRefused) return { ok: false, reason: occasionRefused };
     return {
       ok: true,
       block: {
@@ -1047,6 +1213,7 @@ export async function resolveShowBlockCall(args: {
         category: input.category,
         how: input.how,
         reading,
+        ...(occasion ? { occasion } : {}),
         fallback_text: truncate(`Goal suggestion: ${input.title}.${input.how ? ` ${input.how}` : ""}`, 2000),
       },
     };
@@ -1073,6 +1240,8 @@ export async function resolveShowBlockCall(args: {
 
   if (input.kind === "reading_card" || input.kind === "prompt_card") {
     if (args.goalIds && !args.goalIds.includes(input.goalId)) return { ok: false, reason: "goalId is not one of the user's goals" };
+    const { occasion, refused } = occasionFor(input.occasion);
+    if (refused) return { ok: false, reason: refused };
     if (input.kind === "prompt_card") {
       return {
         ok: true,
@@ -1083,12 +1252,17 @@ export async function resolveShowBlockCall(args: {
           hydrate: true,
           goalId: input.goalId,
           prompt: input.prompt,
+          ...(occasion ? { occasion } : {}),
           fallback_text: truncate(`A question to write on: ${input.prompt}`, 2000),
         },
       };
     }
     const ref = parseReadingRef(input.ref_key);
     if (!ref) return { ok: false, reason: "ref_key must be BOOK:CHAPTER, BOOK:FIRST-LAST or BOOK:CHAPTER:FIRST-LAST" };
+    // A reading offered alongside a church item reads that item's own passage.
+    if (occasion && !args.handedOut!.items.get(occasion.itemId)!.passages.some((p) => readsPassage(ref.refKey, p))) {
+      return { ok: false, reason: "a reading_card with an occasion must read one of that item's passages" };
+    }
     return {
       ok: true,
       block: {
@@ -1100,6 +1274,7 @@ export async function resolveShowBlockCall(args: {
         ref_key: ref.refKey,
         reference: ref.reference,
         ...(input.focus ? { focus: input.focus } : {}),
+        ...(occasion ? { occasion } : {}),
         fallback_text: `Reading: ${ref.reference}.${input.focus ? ` Read for: ${input.focus}` : ""}`,
       },
     };
@@ -1392,6 +1567,8 @@ export async function resolveShowBlockCall(args: {
   }
 
   if (input.kind === "prayer_card") {
+    const { occasion, refused } = occasionFor(input.occasion);
+    if (refused) return { ok: false, reason: refused };
     return {
       ok: true,
       block: {
@@ -1400,6 +1577,7 @@ export async function resolveShowBlockCall(args: {
         v: 1,
         title: input.title,
         body: input.body,
+        ...(occasion ? { occasion } : {}),
         fallback_text: input.title ? `${input.title}: ${input.body}` : input.body,
       },
     };

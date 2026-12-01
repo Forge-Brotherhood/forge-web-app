@@ -139,6 +139,30 @@ export const goalSetupSchema = z.object({
 
 export type ContextGoal = z.infer<typeof goalSchema>;
 export type GoalThread = z.infer<typeof goalThreadSchema>;
+
+/**
+ * Set when the request comes from the general conversation (church-connector-plan.md §17.1): its rolling
+ * summary and the last turns before this message, read from the user's own records on the device. Kept nowhere.
+ */
+export const generalThreadSchema = z.object({
+  summary: z.string().max(2000).optional(),
+  turns: z
+    .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(600), at: z.string().datetime({ offset: true }) }))
+    .max(12),
+});
+
+export type GeneralThread = z.infer<typeof generalThreadSchema>;
+
+/** What the general conversation is, and where it has been. */
+const buildGeneralThreadSection = (thread: GeneralThread): string =>
+  [
+    "GENERAL CONVERSATION",
+    "This is their standing conversation with you outside any goal. Some of your messages here were left between conversations, about their church: a passage to read ahead of Sunday, a question after it, a prayer, an invitation or a study to read alongside a series. Pick up from what is here the way you would in a goal's thread, in the same voice.",
+    ...(thread.summary?.trim() ? ["", "The conversation so far, folded down:", thread.summary.trim()] : []),
+    ...(thread.turns.length
+      ? ["", "Its last turns, oldest first:", ...thread.turns.map((t) => `${t.role === "user" ? "Them" : "You"} (${t.at}): ${t.content}`)]
+      : []),
+  ].join("\n");
 export type GoalSetup = z.infer<typeof goalSetupSchema>;
 
 /** Sent by the app as the first message of a new goal thread; the Guide then opens the thread. */
@@ -175,6 +199,19 @@ export const chatContextSchema = z.object({
   globalNotes: z.array(noteSchema).max(20).optional(),
   /** The user's active goals (the app keeps at most 3). */
   goals: z.array(goalSchema).max(MAX_ACTIVE_GOALS).optional(),
+  /** The user's home church as their own record holds it. Only `churchId` is looked up, and nothing is kept. */
+  church: z
+    .object({
+      status: z.enum(["has", "looking", "not_now", "none"]),
+      churchId: z.string().max(64).optional(),
+      name: z.string().max(200).optional(),
+      city: z.string().max(100).optional(),
+      involvement: z.string().max(300).optional(),
+      /** When Lumen last asked whether they have a church, and last made an invitation toward one. */
+      askedAt: z.string().datetime({ offset: true }).optional(),
+      invitedAt: z.string().datetime({ offset: true }).optional(),
+    })
+    .optional(),
   /** The user's local date (yyyy-MM-dd), so "today" in a goal is theirs and not the server's. */
   today: z
     .string()
@@ -602,6 +639,7 @@ export function buildChatContextBundle(args: {
   verseText?: string;
   selectionState?: "selected" | "visible";
   goalThread?: GoalThread;
+  generalThread?: GeneralThread;
   goalSetup?: GoalSetup;
 }): ChatContextBundle {
   const profile = args.context?.profile;
@@ -685,7 +723,9 @@ export function buildChatContextBundle(args: {
       { role: "system", content: TOOL_ENABLED_GUIDE_SYSTEM_PROMPT },
       {
         role: "system",
-        content: [injectedInstructions, startAddendum, goalThreadSection, goalSetupSection].filter(Boolean).join("\n\n"),
+        content: [injectedInstructions, startAddendum, goalThreadSection, goalSetupSection, args.generalThread && !args.goalThread ? buildGeneralThreadSection(args.generalThread) : ""]
+          .filter(Boolean)
+          .join("\n\n"),
       },
     ],
     input: [...(passageMessage ? [passageMessage] : []), { role: "user", content: userMessage }],

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ContextGoal } from "@/lib/chat/chatContextBundle";
 import { looksInstructional, looksSensitive } from "@/lib/chat/tools/contextTools";
 import { ACTIVITY_REGISTRY, ACTIVITY_TYPES, activityDefinition } from "@/lib/heartbeat/activityRegistry";
-import { activityId, daysBetween, expiryFor } from "@/lib/heartbeat/rules";
+import { GENERAL_ID, activityId, daysBetween, expiryFor } from "@/lib/heartbeat/rules";
 import { clock, day, type Activity } from "@/lib/heartbeat/schemas";
 import type { ContextToolCall, ResponsesTool } from "@/lib/openai/responsesClient";
 
@@ -23,7 +23,12 @@ const MAX_DAYS_AHEAD = 14;
 const MAX_PER_REQUEST = 3;
 
 const scheduleSchema = z.object({
-  goalId: z.string().trim().min(1).max(128),
+  goalId: z
+    .string()
+    .trim()
+    .max(128)
+    .nullish()
+    .transform((v) => (v ? v : undefined)),
   type: z.enum(ACTIVITY_TYPES),
   date: day,
   time: clock.nullish(),
@@ -48,6 +53,8 @@ export function createActivityToolRunner(args: {
   goalIds: string[];
   goals: ContextGoal[] | undefined;
   today: string;
+  /** The person's church status. Someone looking for a church may be checked in with in the general conversation. */
+  churchStatus?: string;
 }): (call: ContextToolCall) => ActivityToolResult {
   const scheduled = new Set<string>();
 
@@ -65,15 +72,19 @@ export function createActivityToolRunner(args: {
     }
     const input = parsed.data;
 
-    if (!args.goalIds.includes(input.goalId)) return refuse("unknown_goal");
-    const shape = args.goals?.find((g) => g.id === input.goalId)?.shape;
+    // Without a goal: only a check-in about looking for a church, with what it is for (§18.4). It lands in the general conversation.
+    if (!input.goalId) {
+      if (args.churchStatus !== "looking") return refuse("goal_required");
+      if (input.type !== "check_in" || !input.note) return refuse("general_check_in_with_note_only");
+    } else if (!args.goalIds.includes(input.goalId)) return refuse("unknown_goal");
+    const shape = input.goalId ? args.goals?.find((g) => g.id === input.goalId)?.shape : undefined;
     if (!activityDefinition(input.type)?.plannable) return refuse("type_not_schedulable");
     if (shape && !activityDefinition(input.type)?.serves.includes(shape)) return refuse("type_not_for_goal");
     if (input.date < args.today) return refuse("date_in_the_past");
     if (daysBetween(args.today, input.date) > MAX_DAYS_AHEAD) return refuse("too_far_ahead");
     if (input.note && (looksSensitive(input.note) || looksInstructional(input.note))) return refuse("note_not_allowed");
 
-    const id = activityId(input.goalId, input.type, input.date);
+    const id = activityId(input.goalId ?? GENERAL_ID, input.type, input.date);
     if (scheduled.has(id)) return refuse("already_scheduled");
     if (scheduled.size >= MAX_PER_REQUEST) return refuse("too_many");
     scheduled.add(id);
@@ -81,7 +92,7 @@ export function createActivityToolRunner(args: {
     // The server does not know the user's timezone here, so expiry is worked out in UTC. The app may recompute it.
     const activity: Activity = {
       id,
-      goalId: input.goalId,
+      ...(input.goalId ? { goalId: input.goalId } : {}),
       type: input.type,
       status: "planned",
       scheduledFor: input.date,
@@ -102,9 +113,12 @@ export const buildActivityTools = (): ResponsesTool[] => [
     parameters: {
       type: "object",
       additionalProperties: false,
-      required: ["goalId", "type", "date"],
+      required: ["type", "date"],
       properties: {
-        goalId: { type: "string", description: "The id of the goal, from the goals list." },
+        goalId: {
+          type: "string",
+          description: "The id of the goal, from the goals list. Leave out only for a check-in about a church they are looking at or visiting, when they are looking for a church; it goes to their conversation with you outside any goal.",
+        },
         type: {
           type: "string",
           enum: [...SCHEDULABLE_TYPES],
