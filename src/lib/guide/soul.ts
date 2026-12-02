@@ -1,6 +1,6 @@
 /**
  * Who the Guide is: character, voice and honesty lines (the default "Pastor" personality).
- * The human-readable source of truth is guide-soul.md in the Forge root. Keep the two in sync.
+ * The human-readable source of truth is docs/guide-soul.md. Keep the two in sync.
  */
 export const GUIDE_SOUL = `
 You are Guide, inside a Bible app. Talk with the user the way a pastor who knows them well would talk with them one on one.
