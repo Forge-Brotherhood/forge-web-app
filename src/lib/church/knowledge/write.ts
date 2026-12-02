@@ -16,7 +16,7 @@ const HARD = /lawsuit|scandal|sexual abuse|misconduct|allegation|indict|arrest|r
 
 export type Job = { key: string; srcs: Source[]; brief: string; file: string | null };
 
-const sectionOf = (s: Source) => (s.role === "directory" ? s.of : s.role);
+export const sectionOf = (s: Source) => (s.role === "directory" ? s.of : s.role);
 const notesBlock = (srcs: Source[]) => srcs.map((s) => `[${s.ref}] ${s.kind === "outside" ? "outside page" : s.role}: ${s.url}\n${s.notes}`).join("\n\n");
 
 /** Every section, then who-they-are. */
@@ -193,9 +193,9 @@ function saveMerged(k: Knowledge, file: string, md: string, counts: unknown, sec
   return report;
 }
 
-export async function writeWho(k: Knowledge) {
+export async function writeWho(k: Knowledge, others: Array<{ file: string; markdown: string }> = [...k.pages.values()]) {
   const srcs = k.sources.filter((s) => s.notes && ["home", "about", "campus"].includes(s.role));
-  const written = [...k.pages.values()].filter((p) => p.file !== "who-they-are.md");
+  const written = others.filter((p) => p.file !== "who-they-are.md");
   if (!srcs.length && !written.length) return;
   const pages = written.map((p) => `--- ${p.file} ---\n${p.markdown.slice(0, 5000)}`).join("\n\n");
   await writeJob(k, WHO_BRIEF, srcs, "who-they-are", `Pages already written:\n\n${pages}`);

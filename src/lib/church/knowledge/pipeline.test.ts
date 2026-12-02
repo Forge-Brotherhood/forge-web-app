@@ -124,6 +124,7 @@ test("the read budget stops a directory part-way; the next run carries on where 
   // The next refresh: a new budget, the queue as its cursor, the pages already read known.
   const next = church("https://example.church/", { pages, reads: 1000 });
   next.sources.push(...first.sources);
+  next.lastRef = first.lastRef;
   next.directories.push({ ...d, queue: [...d.queue] });
   await readEntries(next);
   assert.equal(next.directories[0].queue.length, 0);

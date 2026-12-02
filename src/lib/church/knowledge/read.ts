@@ -3,7 +3,7 @@ import { extractEmbeds, extractLinks, htmlToText } from "@/lib/church/reader/htm
 import { parseFeed } from "@/lib/church/reader/feeds";
 import { detectPlatforms, isGoogleCalendar, isYouTube } from "@/lib/church/reader/platforms";
 import { choosePages } from "./choose";
-import { addSource, get, ownLength, type Chosen, type Directory, type Knowledge } from "./context";
+import { addSource, get, ownLength, removeSources, replaceSource, type Chosen, type Directory, type Knowledge, type Source } from "./context";
 import { renderThin, THIN } from "./render";
 import { entryLinks, isFilterUrl, nextPageUrl, normUrl, NOT_A_PAGE } from "./site";
 
@@ -11,7 +11,8 @@ import { entryLinks, isFilterUrl, nextPageUrl, normUrl, NOT_A_PAGE } from "./sit
  * The read step (church-knowledge-phase1-plan.md §2): chosen pages, then a second level from the hub
  * pages just read, directories followed into their entries, and podcast and calendar feeds. Everything
  * within the read budget; a directory's unread entries stay in its queue for the next refresh. Each part
- * can stop at a time limit and carry on in the next Workflow step (plan §3).
+ * can stop at a time limit and carry on in the next Workflow step (plan §3). A refresh (plan §5) reads
+ * the pages it knows again in place, and a directory's listing for entries that are new or gone.
  */
 
 const JS_TEXT = 400;
@@ -124,16 +125,17 @@ export const readingOrder = (urls: string[]) =>
     .map((x) => x.u);
 
 /**
- * Directory entry pages, round-robin across directories, until the queues are empty or the read
- * budget or `until` (a time) is spent. What is left stays queued (the run's cursor) for the next
- * step or refresh.
+ * Directory entry pages, round-robin across directories (only those listing `of`, when given), until
+ * the queues are empty or the read budget or `until` (a time) is spent. What is left stays queued (the
+ * run's cursor) for the next step or refresh.
  */
-export async function readEntries(k: Knowledge, until = Infinity) {
+export async function readEntries(k: Knowledge, until = Infinity, of?: "ways" | "events") {
+  const dirs = k.directories.filter((d) => !of || d.of === of);
   const done = new Set(k.sources.map((s) => normUrl(s.url)));
   let started = false; // the first entry is read whatever the time, so every step gets somewhere
   const budgetLeft = () => k.deps.fetcher.requests < k.deps.budget.reads && (!started || Date.now() < until);
-  while (budgetLeft() && k.directories.some((d) => d.queue.length)) {
-    for (const d of k.directories) {
+  while (budgetLeft() && dirs.some((d) => d.queue.length)) {
+    for (const d of dirs) {
       if (!d.queue.length || !budgetLeft()) continue;
       const url = d.queue.shift()!;
       started = true;
@@ -172,18 +174,94 @@ export async function readFeeds(k: Knowledge) {
 }
 
 async function readFeed(k: Knowledge, url: string, type: "podcast" | "ical", role: "teaching" | "events") {
+  const text = await feedText(k, url, type);
+  if (text) addSource(k, { url, kind: "church", role, text });
+}
+
+/** A feed's newest items as text, or null when it could not be read or has none. */
+async function feedText(k: Knowledge, url: string, type: "podcast" | "ical"): Promise<string | null> {
   const r = await get(k, url, "read");
   if (!r) {
     k.feeds.push({ type, url, read: false, note: k.unread.at(-1)?.why });
-    return;
+    return null;
   }
   const parsed = parseFeed(r.body, k.today, type === "podcast");
   const until = new Date(Date.parse(k.today) + 60 * 86_400_000).toISOString().slice(0, 10);
   const items = type === "ical" ? parsed.items.filter((i) => (i.startsAt ?? "").slice(0, 10) <= until) : parsed.items.slice(0, 10);
   k.feeds.push({ type, url, read: true, entries: items.length, ...(parsed.note ? { note: parsed.note } : {}) });
-  if (!items.length) return;
+  if (!items.length) return null;
   const text = items
     .map((i) => [i.title, i.startsAt ? `Date: ${i.startsAt}${i.endsAt ? ` to ${i.endsAt}` : ""}` : "", i.url ? `Link: ${i.url}` : "", i.description ? i.description.slice(0, 600) : ""].filter(Boolean).join("\n"))
     .join("\n\n");
-  addSource(k, { url, kind: "church", role, text: `${type === "ical" ? "Calendar feed" : "Podcast feed"}: ${url}\n\n${text}` });
+  return `${type === "ical" ? "Calendar feed" : "Podcast feed"}: ${url}\n\n${text}`;
+}
+
+// ---------- refresh ----------
+
+/** The last fetch of `url` failed because the page is gone (404 or 410), not for the budget, a busy host or an error. */
+const wasGone = (k: Knowledge, url: string) => {
+  const u = k.unread.at(-1);
+  return u?.url === url && u.why === "error" && /^HTTP 4(04|10)$/.test(u.note ?? "");
+};
+
+/** A known page read again in place (its changed parts lose their notes). Returns the sources removed because the page is gone. */
+export async function rereadPage(k: Knowledge, url: string): Promise<Source[]> {
+  const r = await get(k, url, "reread");
+  if (!r) return wasGone(k, url) ? removeSources(k, (s) => s.url === url) : [];
+  const text = await readable(k, r, url);
+  if (text) replaceSource(k, url, text);
+  return [];
+}
+
+/**
+ * A directory's listing read again: its pages in place, entries that are new queued, and entries the
+ * listing no longer has removed. Removal needs the whole listing read and at least half the entries it
+ * had, so a listing that failed to draw does not empty the directory. Returns the sources removed.
+ */
+export async function rereadListing(k: Knowledge, d: Directory): Promise<Source[]> {
+  const isEntry = (s: Source) => s.entryOf === d.ref && s.role !== "directory";
+  const r = await get(k, d.url, "reread");
+  if (!r) {
+    if (!wasGone(k, d.url)) return [];
+    k.directories = k.directories.filter((x) => x !== d);
+    return removeSources(k, (s) => s.url === d.url || s.entryOf === d.ref);
+  }
+  const text = await readable(k, r, d.url);
+  if (text) replaceSource(k, d.url, text);
+  const listing = [{ url: r.finalUrl, html: r.body }];
+  const seen = new Set([normUrl(r.finalUrl), normUrl(d.url)]);
+  let next = nextPageUrl(r.body, r.finalUrl);
+  while (next && listing.length < MAX_LISTING_PAGES && !seen.has(normUrl(next))) {
+    seen.add(normUrl(next));
+    const p = await get(k, next, "reread");
+    if (!p) break;
+    const t = await readable(k, p, next);
+    if (t && k.sources.some((s) => s.url === p.finalUrl)) replaceSource(k, p.finalUrl, t);
+    else if (t) addSource(k, { url: p.finalUrl, kind: "church", role: "directory", of: d.of, text: t, entryOf: d.ref });
+    listing.push({ url: p.finalUrl, html: p.body });
+    next = nextPageUrl(p.body, p.finalUrl);
+  }
+  const entries = entryLinks(listing);
+  const listed = new Set(entries.map(normUrl));
+  const complete = !next && entries.length > 0 && entries.length >= d.found / 2;
+  const known = new Set(k.sources.filter(isEntry).map((s) => normUrl(s.url)));
+  const queued = new Set(d.queue.map(normUrl));
+  if (complete) d.queue = d.queue.filter((u) => listed.has(normUrl(u)));
+  d.queue.push(...readingOrder(entries.filter((u) => !known.has(normUrl(u)) && !queued.has(normUrl(u)))));
+  const removed = complete ? removeSources(k, (s) => isEntry(s) && !listed.has(normUrl(s.url))) : [];
+  d.found = entries.length;
+  d.listingPages = listing.length;
+  d.read = new Set(k.sources.filter(isEntry).map((s) => normUrl(s.url))).size;
+  return removed;
+}
+
+/** The podcast and calendar feeds read before, read again in place. Returns the sources removed because a feed is gone. */
+export async function rereadFeeds(k: Knowledge): Promise<Source[]> {
+  const removed: Source[] = [];
+  for (const s of k.sources.filter((x) => x.part === 1 && /^(Podcast|Calendar) feed: /.test(x.text))) {
+    const text = await feedText(k, s.url, s.text.startsWith("Calendar") ? "ical" : "podcast");
+    if (text) replaceSource(k, s.url, text);
+    else if (wasGone(k, s.url)) removed.push(...removeSources(k, (x) => x.url === s.url));
+  }
+  return removed;
 }
