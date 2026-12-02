@@ -1,0 +1,86 @@
+Locations
+Watch
+About
+Care
+Giving
+Menu
+My Dashboard
+Sign In
+Latest Message
+At the Movies
+Kurt Johnston | Nov 29, 2026
+Watch Now
+New to Saddleback?
+I want to follow Jesus.
+I want to get baptized.
+I want to find community.
+I want to serve.
+0 }">
+{{item.header}}
+{{item.title}}
+{{item.externalLink.buttonLabel}}
+Locations
+With locations on four continents, dozens of extensions, and a thriving online community, you’re only a click away from experiencing Saddleback Church.
+California
+Whittier to San Diego
+East Asia
+Hong Kong/Philippines
+Argentina
+Buenos Aires
+Online
+Online Community
+Find a Location
+Activate
+Your First Step Starts Here
+If you’re ready to explore what being a part of Saddleback means, Activate is for you! Activate is a one-hour experience designed to help you connect with Jesus, find community at Saddleback, and take practical next steps to grow in your faith.
+Learn More
+The Saddleback App
+It's the easiest way to stay connected, take next steps in your faith, and explore what's happening at Saddleback—all in one place.
+Download
+Stay Connected
+Instagram
+Facebook
+YouTube
+Spotify
+My Dashboard
+Locations
+Watch
+About
+Care
+Giving
+Get Involved
+Adults
+Activate
+Small Groups
+Dream Teams
+Events
+For Your Family
+Kids
+Students
+Parents
+Stronger Homes
+Get Care
+Prayer
+Celebrate Recovery
+Counseling/Mentoring
+Support Groups
+Pursue Growth
+Resources
+Talk It Over
+Podcasts
+Apps
+More
+Stories
+Internships
+Careers
+Contact Us
+Language
+English
+English
+Español
+Filipino
+简体中文
+繁體中文
+© 2026 Saddleback Church
+Privacy Policy
+Terms of Use
