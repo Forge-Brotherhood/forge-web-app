@@ -14,7 +14,7 @@ const DIR_CALL_CHARS = 60_000; // a directory's notes above this are written per
 const MAX_MISSING = 60;
 const HARD = /lawsuit|scandal|sexual abuse|misconduct|allegation|indict|arrest|removed from|resign/i;
 
-type Job = { key: string; srcs: Source[]; brief: string; file: string | null };
+export type Job = { key: string; srcs: Source[]; brief: string; file: string | null };
 
 const sectionOf = (s: Source) => (s.role === "directory" ? s.of : s.role);
 const notesBlock = (srcs: Source[]) => srcs.map((s) => `[${s.ref}] ${s.kind === "outside" ? "outside page" : s.role}: ${s.url}\n${s.notes}`).join("\n\n");
@@ -109,7 +109,7 @@ function campusOf(notes: string, campuses: string[]): string | null {
  * One section: written, checked; written again once if the check found no cited sentence; then the
  * completeness pass, once.
  */
-async function writeSection(k: Knowledge, job: Job) {
+export async function writeSection(k: Knowledge, job: Job) {
   let written = await writeJob(k, job.brief, job.srcs, job.key, "", job.file);
   if (written.some((w) => w.report.sentences && !w.report.cited)) {
     for (const w of written) k.pages.delete(w.file);
@@ -193,7 +193,7 @@ function saveMerged(k: Knowledge, file: string, md: string, counts: unknown, sec
   return report;
 }
 
-async function writeWho(k: Knowledge) {
+export async function writeWho(k: Knowledge) {
   const srcs = k.sources.filter((s) => s.notes && ["home", "about", "campus"].includes(s.role));
   const written = [...k.pages.values()].filter((p) => p.file !== "who-they-are.md");
   if (!srcs.length && !written.length) return;

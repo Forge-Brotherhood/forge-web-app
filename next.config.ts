@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withWorkflow } from "workflow/next";
 
 // @ts-ignore - Bundle analyzer doesn't have TypeScript definitions
 const withBundleAnalyzer = require('@next/bundle-analyzer')({
@@ -12,7 +13,12 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/subscription/sync": ["./src/lib/subscription/certs/*"],
     "/api/webhooks/app-store": ["./src/lib/subscription/certs/*"],
+    // Church knowledge renders pages in Chromium inside Workflow steps (church-knowledge-phase1-plan.md §3.1).
+    "/.well-known/workflow/v1/flow": ["./node_modules/@sparticuz/chromium/bin/**"],
   },
+
+  // Chromium finds its binary by a path relative to its own package, so it is not bundled.
+  serverExternalPackages: ["@sparticuz/chromium", "playwright-core"],
 
   // Experimental features for better performance
   experimental: {
@@ -38,4 +44,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withBundleAnalyzer(nextConfig);
+export default withWorkflow(withBundleAnalyzer(nextConfig));
