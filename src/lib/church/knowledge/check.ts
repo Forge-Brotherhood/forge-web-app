@@ -2,6 +2,8 @@
 // model. A sentence's checkable tokens (times, weekdays, dates, numbers, proper names) must each appear
 // in the text of at least one source it cites; a sentence that fails is dropped. Pure functions.
 
+import { sitePath } from "./site";
+
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 const MONTH_RE = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
@@ -481,8 +483,7 @@ export type KnowledgeChurch = { name: string; website: string; city?: string | n
 export function siteKey(website: string): string {
   try {
     const u = new URL(website);
-    const path = u.pathname.replace(/\/+$/, "");
-    return (u.host.replace(/^www\./, "") + path).toLowerCase();
+    return (u.host.replace(/^www\./, "") + sitePath(website)).toLowerCase();
   } catch {
     return "";
   }

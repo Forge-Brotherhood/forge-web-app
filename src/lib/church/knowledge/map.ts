@@ -3,7 +3,7 @@ import { detectPlatforms } from "@/lib/church/reader/platforms";
 import { choosePages } from "./choose";
 import { addSource, get, textLines, type Chosen, type Knowledge } from "./context";
 import { renderThin } from "./render";
-import { isFilterUrl, isOutsidePlatform, normUrl, NOT_A_PAGE, parseSitemap, rankChildSitemaps, sameSite } from "./site";
+import { isFilterUrl, isOutsidePlatform, normUrl, NOT_A_PAGE, parseSitemap, rankChildSitemaps, sameSite, sitePath } from "./site";
 
 /**
  * The map (church-knowledge-phase1-plan.md §2): the home page, its links and embeds, and the sitemap
@@ -32,7 +32,7 @@ export async function mapSite(k: Knowledge): Promise<Chosen[]> {
   // The sitemap (not for a site that lives under a path on a shared host). An answer that is a web
   // page rather than XML is an HTML sitemap: its links are candidates.
   const sitemapLinks: Array<{ url: string; text: string }> = [];
-  if (new URL(k.church.website).pathname.replace(/\/+$/, "") === "") {
+  if (sitePath(k.church.website) === "") {
     const sm = await get(k, new URL("/sitemap.xml", home.finalUrl).href, "map");
     const parsed = sm ? parseSitemap(sm.body) : { isIndex: false, locs: [] };
     if (sm && !parsed.locs.length && /<a\b/i.test(sm.body)) sitemapLinks.push(...extractLinks(sm.body, sm.finalUrl));

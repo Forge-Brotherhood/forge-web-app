@@ -148,6 +148,11 @@ test("the spike's self-tests", () => {
     ok(rightChurch({ body: '<a href="https://sites.google.com/view/prospectbaptistwalland/home">x</a>', text: "" }, gs).ok, "Google Sites path matches");
     ok(sameSite("https://sites.google.com/view/prospectbaptistwalland/about", gs.website) && !sameSite("https://sites.google.com/view/other", gs.website), "sameSite respects a path");
   }
+  {
+    const campus = { name: "Saddleback Church", city: "Lake Forest", website: "https://saddleback.com/locations/campus-page/lake-forest-campus/" };
+    ok(sameSite("https://saddleback.com/about/", campus.website) && sameSite("https://www.saddleback.com/", campus.website), "a campus page on the church's own host: the whole host is the site");
+    ok(rightChurch({ body: '<a href="https://saddleback.com/">x</a>', text: "" }, campus).ok, "a campus page website matches the host alone");
+  }
 
   // ---------- pagination ----------
 
@@ -176,7 +181,7 @@ test("the spike's self-tests", () => {
   }
   ok(parseSitemap(`<sitemapindex><sitemap><loc>https://x.org/page-sitemap.xml</loc></sitemap></sitemapindex>`).isIndex, "sitemap index detected");
   assert.deepEqual(failures, []);
-  assert.equal(checks, 75); // the spike's 78, less three that read saved pages outside the repo
+  assert.equal(checks, 77); // the spike's 78, less three that read saved pages outside the repo, plus two for a campus page website
 });
 
 // Phase 0 dropped these true sentences (church-knowledge-phase0-report.md §2.4, §7.3); the plan's §3
