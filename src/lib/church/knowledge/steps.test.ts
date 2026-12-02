@@ -4,7 +4,7 @@ import { Fetcher, type FetchLike } from "@/lib/church/reader/fetcher";
 import { newKnowledge, type Knowledge, type Source } from "./context";
 import type { KnowledgeModel } from "./model";
 import { applyCursor, cursorOf, type Phase } from "./state";
-import { runPhase } from "./steps";
+import { runPhase } from "./phase";
 
 // A read carried across Workflow steps (church-knowledge-phase1-plan.md §3) ends where a read done in
 // one go does: after every step the run is rebuilt from its sources and its cursor, both through JSON
