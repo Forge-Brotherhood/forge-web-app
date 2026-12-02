@@ -39,8 +39,8 @@ export type Page = { file: string; section: string; markdown: string; draft: str
 export type StepCost = { requests: number; calls: number; inputTokens: number; outputTokens: number; cents: number };
 export type Cost = { requests: number; renders: number; modelCalls: number; inputTokens: number; outputTokens: number; cents: number; byStep: Record<string, StepCost> };
 
-/** Plan §0.2: a first read stops at 250 page reads or $1, and leaves the rest for the next refresh. */
-export const FIRST_READ_BUDGET = { reads: 250, cents: 100 };
+/** Plan §0.2: a first read stops at 250 page reads or $1.50 (raised from $1 on 2026-12-01: the completeness pass roughly doubles the write cost), and leaves the rest for the next refresh. */
+export const FIRST_READ_BUDGET = { reads: 250, cents: 150 };
 
 export type Deps = {
   fetcher: Fetcher;
