@@ -22,6 +22,21 @@ export async function startRun(churchId: string, kind: "first" | "refresh", laye
   }
 }
 
+/**
+ * Opens a first read for a church that has a website and has never been read, unless one is running
+ * or three have failed. Returns the run id, or null. A first read starts clean: sources an unfinished
+ * earlier read left behind are cited by no page, so they are removed.
+ */
+export async function openFirstRead(churchId: string): Promise<string | null> {
+  const church = await prisma.church.findUnique({ where: { id: churchId }, select: { website: true, knowledgeReadAt: true, _count: { select: { knowledgePages: true } } } });
+  if (!church?.website || church.knowledgeReadAt || church._count.knowledgePages) return null;
+  if ((await prisma.churchKnowledgeRun.count({ where: { churchId, status: "failed" } })) >= FAILED_RUNS_UNREADABLE) return null;
+  const run = await startRun(churchId, "first");
+  if (!run) return null;
+  await prisma.churchSource.deleteMany({ where: { churchId } });
+  return run.id;
+}
+
 export type RunCost = { requests?: number; renders?: number; modelCalls?: number; inputTokens?: number; outputTokens?: number; costCents?: number };
 
 /** Adds a step's counts and cost to its run. */

@@ -1,0 +1,105 @@
+import type { Browser } from "playwright-core";
+import { USER_AGENT, type FetchLike } from "@/lib/church/reader/fetcher";
+import { publicFetch } from "@/lib/church/reader/publicFetch";
+import type { RenderPage } from "./render";
+
+/**
+ * Headless Chromium for pages drawn by JavaScript (church-knowledge-phase1-plan.md §3.1). A church
+ * site's scripts can ask the browser for anything, so the browser never reaches the network itself:
+ * it is pointed at a proxy that does not exist, and every request it makes (the page, its scripts and
+ * data, each redirect hop) is answered by `fetch`, publicFetch by default, which refuses an address
+ * that names or resolves to this machine, a private network or a cloud metadata address. Images,
+ * media, fonts, WebSockets and service workers are not loaded. Each page gets a fresh context, so no
+ * cookies are kept.
+ */
+
+const SKIP = new Set(["image", "media", "font"]);
+const REQUEST_TIMEOUT_MS = 15_000;
+const PAGE_TIMEOUT_MS = 30_000;
+const SETTLE_TIMEOUT_MS = 8_000;
+const MAX_REDIRECTS = 5;
+// Nothing listens here: anything the browser tries to fetch on its own fails.
+const NO_NETWORK = { server: "http://127.0.0.1:9", bypass: "<-loopback>" };
+// Node's fetch has already decoded the body, and the browser sets these itself.
+const DROP_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "set-cookie"]);
+
+export type Renderer = { render: RenderPage; close: () => Promise<void> };
+
+export function browserRenderer(fetch: FetchLike = publicFetch): Renderer {
+  let browser: Promise<Browser> | null = null;
+  return {
+    async render(url) {
+      browser ??= launch();
+      const context = await (await browser).newContext({ userAgent: USER_AGENT, serviceWorkers: "block" });
+      try {
+        await context.routeWebSocket(/.*/, (ws) => ws.close());
+        await context.route("**/*", async (route) => {
+          const req = route.request();
+          if (SKIP.has(req.resourceType()) || !/^https?:/.test(req.url())) return route.abort();
+          try {
+            const headers: Record<string, string> = { ...req.headers(), "user-agent": USER_AGENT };
+            delete headers.cookie;
+            // publicFetch passes everything after its address check to fetch, method and body included.
+            // Redirects are followed here, each hop checked: the browser would follow a fulfilled
+            // redirect itself without asking this route again.
+            let target = req.url();
+            let init = { headers, redirect: "manual" as const, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), method: req.method(), body: req.postDataBuffer() ?? undefined };
+            let res = await fetch(target, init);
+            for (let hop = 0; res.status >= 300 && res.status < 400 && res.headers.get("location") && hop < MAX_REDIRECTS; hop++) {
+              target = new URL(res.headers.get("location")!, target).href;
+              init = { ...init, method: "GET", body: undefined };
+              res = await fetch(target, init);
+            }
+            await route.fulfill({
+              status: res.status,
+              headers: Object.fromEntries([...res.headers].filter(([name]) => !DROP_HEADERS.has(name))),
+              body: Buffer.from(await res.arrayBuffer()),
+            });
+          } catch {
+            await route.abort().catch(() => undefined);
+          }
+        });
+        const page = await context.newPage();
+        try {
+          await page.goto(url, { waitUntil: "networkidle", timeout: PAGE_TIMEOUT_MS });
+          // Some pages fetch their content after the network first goes quiet: wait until the text has
+          // stopped changing for a second and shows no unfilled "{{ … }}" template.
+          await page
+            .waitForFunction(
+              () => {
+                const text = document.body?.innerText ?? "";
+                const w = ((window as any).__settle ??= { length: -1, since: Date.now() });
+                if (text.length !== w.length) {
+                  w.length = text.length;
+                  w.since = Date.now();
+                }
+                return Date.now() - w.since >= 1000 && !/\{\{[^}]*\}\}/.test(text);
+              },
+              null,
+              { timeout: SETTLE_TIMEOUT_MS, polling: 250 }
+            )
+            .catch(() => undefined);
+        } catch {
+          // A page that never goes quiet still has whatever it drew by now.
+        }
+        return { html: await page.content(), finalUrl: page.url() };
+      } catch {
+        return null;
+      } finally {
+        await context.close().catch(() => undefined);
+      }
+    },
+    async close() {
+      if (browser) await (await browser).close().catch(() => undefined);
+      browser = null;
+    },
+  };
+}
+
+/** On Vercel, the Chromium built for its functions; locally, the installed Chrome. */
+async function launch(): Promise<Browser> {
+  const { chromium } = await import("playwright-core");
+  if (!process.env.VERCEL) return chromium.launch({ channel: "chrome", headless: true, proxy: NO_NETWORK });
+  const lambda = (await import("@sparticuz/chromium")).default;
+  return chromium.launch({ executablePath: await lambda.executablePath(), args: lambda.args, headless: true, proxy: NO_NETWORK });
+}

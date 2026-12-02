@@ -41,6 +41,8 @@ export type HostRecord = {
   challenged: boolean;
 };
 
+export type FetcherState = { requests: number; hosts: HostRecord[]; rules: Array<[string, RobotsRule[]]> };
+
 export type FetcherOptions = {
   fetch: FetchLike;
   maxRequests: number;
@@ -59,6 +61,17 @@ export class Fetcher {
   private readonly lastHit = new Map<string, number>();
 
   constructor(private readonly opts: FetcherOptions) {}
+
+  /** What the fetcher has learnt (requests made, robots.txt per host), to carry a read across steps. */
+  state(): FetcherState {
+    return { requests: this.requests, hosts: [...this.hosts.values()], rules: [...this.rules] };
+  }
+
+  restore(s: FetcherState) {
+    this.requests = s.requests;
+    for (const h of s.hosts) this.hosts.set(h.host, h);
+    for (const [host, rules] of s.rules) this.rules.set(host, rules);
+  }
 
   /** True only for a host whose robots.txt was read and does not shut out OpenAI's crawlers. */
   cleared(url: string): boolean {

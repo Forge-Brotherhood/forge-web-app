@@ -10,13 +10,14 @@ import { entryLinks, isFilterUrl, nextPageUrl, normUrl, NOT_A_PAGE } from "./sit
 /**
  * The read step (church-knowledge-phase1-plan.md §2): chosen pages, then a second level from the hub
  * pages just read, directories followed into their entries, and podcast and calendar feeds. Everything
- * within the read budget; a directory's unread entries stay in its queue for the next refresh.
+ * within the read budget; a directory's unread entries stay in its queue for the next refresh. Each part
+ * can stop at a time limit and carry on in the next Workflow step (plan §3).
  */
 
 const JS_TEXT = 400;
 const MAX_CHOSEN_HOP2 = 20;
 // Hub pages whose links are a second round of candidates (plan §3 step 1).
-const HUB_ROLES = new Set(["about", "ways", "events", "next-steps", "directory"]);
+export const HUB_ROLES = new Set(["about", "ways", "events", "next-steps", "directory"]);
 const MAX_LISTING_PAGES = 20;
 const MAX_PODCASTS = 2;
 const MAX_CALENDARS = 2;
@@ -43,10 +44,11 @@ export async function readable(k: Knowledge, r: { body: string; finalUrl: string
   return text;
 }
 
-/** The pages the map chose, then the second level, feeds and directory entries. */
-export async function readPages(k: Knowledge, chosen: Chosen[]) {
-  await readChosen(k, chosen);
-  // Second level: same-site links on the hub pages just read that were not candidates before.
+/**
+ * Second level: same-site links on the hub pages read so far that were not candidates before, chosen
+ * by the model. Directories' listings come first, so a large directory never crowds out a beliefs page.
+ */
+export async function discover(k: Knowledge): Promise<Chosen[]> {
   const known = new Set([...k.candidates.keys(), ...k.sources.map((s) => normUrl(s.url)!), normUrl(k.homeUrl ?? "")!]);
   const more = new Map<string, { url: string; text: string }>();
   for (const src of k.sources) {
@@ -60,20 +62,21 @@ export async function readPages(k: Knowledge, chosen: Chosen[]) {
       } else more.set(key, { url: l.url, text: l.text === "(embedded)" ? "" : (l.text ?? "") });
     }
   }
-  const chosen2 = await choosePages(k, "discover", more, MAX_CHOSEN_HOP2);
-  // Directories' listings and the other second-level pages before any entry page, so a large
-  // directory never crowds out a beliefs page.
-  await readChosen(k, chosen2.filter((c) => c.role === "directory"));
-  await readChosen(k, chosen2.filter((c) => c.role !== "directory"));
-  await readFeeds(k);
-  await readEntries(k);
+  const chosen = await choosePages(k, "discover", more, MAX_CHOSEN_HOP2);
+  return [...chosen.filter((c) => c.role === "directory"), ...chosen.filter((c) => c.role !== "directory")];
+}
+
+/** Feeds the site points to that are recorded but not read. */
+export function recordUnreadFeeds(k: Knowledge) {
   for (const id of k.refs.yt.channels) k.feeds.push({ type: "youtube", id, read: false, note: "recorded, not read" });
   for (const h of k.refs.yt.handles) k.feeds.push({ type: "youtube", id: `@${h}`, read: false, note: "recorded, not read" });
   for (const id of k.refs.gcal) k.feeds.push({ type: "google-calendar", id, read: false, note: "recorded, not read" });
 }
 
-async function readChosen(k: Knowledge, pages: Chosen[]) {
-  for (const page of pages) {
+/** Reads pages off the front of the queue until it is empty or `until` (a time) has passed; at least one. */
+export async function readChosen(k: Knowledge, queue: Chosen[], until = Infinity) {
+  for (let first = true; queue.length && (first || Date.now() < until); first = false) {
+    const page = queue.shift()!;
     if (isYouTube(page.url) || isGoogleCalendar(page.url)) {
       detectPlatforms([page.url], "", k.refs);
       continue;
@@ -122,15 +125,18 @@ export const readingOrder = (urls: string[]) =>
 
 /**
  * Directory entry pages, round-robin across directories, until the queues are empty or the read
- * budget is spent. What is left stays queued (the run's cursor) for the next refresh.
+ * budget or `until` (a time) is spent. What is left stays queued (the run's cursor) for the next
+ * step or refresh.
  */
-export async function readEntries(k: Knowledge) {
+export async function readEntries(k: Knowledge, until = Infinity) {
   const done = new Set(k.sources.map((s) => normUrl(s.url)));
-  const budgetLeft = () => k.deps.fetcher.requests < k.deps.budget.reads;
+  let started = false; // the first entry is read whatever the time, so every step gets somewhere
+  const budgetLeft = () => k.deps.fetcher.requests < k.deps.budget.reads && (!started || Date.now() < until);
   while (budgetLeft() && k.directories.some((d) => d.queue.length)) {
     for (const d of k.directories) {
       if (!d.queue.length || !budgetLeft()) continue;
       const url = d.queue.shift()!;
+      started = true;
       if (done.has(normUrl(url))) continue;
       done.add(normUrl(url));
       const r = await get(k, url, "read");
@@ -144,7 +150,7 @@ export async function readEntries(k: Knowledge) {
 }
 
 /** Podcast feeds (newest 10) and iCal (next 60 days), as the church reader does. */
-async function readFeeds(k: Knowledge) {
+export async function readFeeds(k: Knowledge) {
   const podcasts = [...k.refs.podcastFeeds, ...[...k.refs.podbean].map((n) => `https://feed.podbean.com/${n}/feed.xml`)];
   if (!podcasts.length && k.refs.apple.size) {
     const id = [...k.refs.apple][0];
