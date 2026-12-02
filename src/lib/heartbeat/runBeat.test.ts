@@ -541,6 +541,24 @@ test("a reading's message is a lead-in that builds on what they made, and its fo
   assert.equal("focus" in (plain.output.posts[0].card as object), false);
   assert.match(ACTIVITY_REGISTRY.reading.guidance, /recentWork/);
   assert.match(BEAT_SYSTEM_PROMPT, /recentWork/);
+  assert.equal("notes" in (plain.output.posts[0].card as object), false);
+
+  // Lumen's notes ride on the card. Each is held to the card's wording and never repeats the brief;
+  // one that fails is left out and the reading still goes.
+  const notes = [
+    { ref_key: "NUM:14:9", kind: "look_for", text: "Caleb and Joshua say the land is good before they say anything about the giants.", phrase: "Do not be afraid" },
+    { ref_key: "NUM:14:24", kind: "for_you", text: "Caleb had a different spirit. You wrote that you feel like a grasshopper at work most days." },
+    { ref_key: "NUM:14:2", kind: "context", text: "Grumbling — the word comes back again and again." },
+    { ref_key: "NUM:15:1", kind: "context", text: "Outside today's reading." },
+  ];
+  const withNotes = await beat(brief, { posts: [reading({ payload: { ref: "NUM:14", notes } })] });
+  assert.deepEqual(withNotes.output.meta.dropped, [
+    { what: "note NUM:14:24", code: "note_from_brief" },
+    { what: "note NUM:14:2", code: "note_dash" },
+  ]);
+  const noted = withNotes.output.posts[0].card as Extract<GuideBlock, { kind: "reading_card" }>;
+  assert.deepEqual(noted.notes, [notes[0]]);
+  assert.match(ACTIVITY_REGISTRY.reading.guidance, /payload\.notes/);
 });
 
 test("only what is in the brief: references off the schedule, unknown ids, notes that read as instructions", async () => {

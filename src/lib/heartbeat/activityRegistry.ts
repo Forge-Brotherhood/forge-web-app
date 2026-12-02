@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { parseReadingRef, type GuideBlockKind } from "@/lib/guide/uiBlocks";
+import { READING_NOTES_GUIDANCE } from "@/lib/guide/readingNotes";
 import type { GoalShape } from "@/lib/goals/goalTypes";
 import { goalCorpus, type GoalText } from "@/lib/heartbeat/terms";
 
@@ -87,13 +88,21 @@ export const ACTIVITY_REGISTRY = {
   reading: define({
     serves: ["finish", "practice", "learn", "grow"],
     guidance:
-      "The next reading toward the goal. If the goal has nextReadings, offer one of those exactly. Otherwise pick one short passage that fits the goal. The message is a lead-in to the reading, two short paragraphs at most: why this passage today, in terms of the goal and their own reason for it; then one thing to read for and how to read it (slowly, aloud, stopping at a line that holds them). Build on what the goal's recentWork and thread show they marked, noted or wrote, in your own words: say 'you wrote' or 'you marked', never 'I noticed', and never say they read something. Never say or hint whether they have already read it, and never say they have not: you cannot see that. No figures, days or counts. In payload.focus, give the one thing to read for as a short plain line ('What the shepherd does for his sheep.'); the card shows it. When the reading is more than one chapter, name every chapter in the lead-in ('John 10 and 11'; a span of five or more as 'John 10 to 14'), let the lead-in and the focus cover the whole reading, and never point ahead to a scene in a later chapter, so the first chapter doesn't read as the whole of it.",
+      `The next reading toward the goal. If the goal has nextReadings, offer one of those exactly. Otherwise pick one short passage that fits the goal. The message is a lead-in to the reading, two short paragraphs at most: why this passage today, in terms of the goal and their own reason for it; then one thing to read for and how to read it (slowly, aloud, stopping at a line that holds them). Build on what the goal's recentWork and thread show they marked, noted or wrote, in your own words: say 'you wrote' or 'you marked', never 'I noticed', and never say they read something. Never say or hint whether they have already read it, and never say they have not: you cannot see that. No figures, days or counts. In payload.focus, give the one thing to read for as a short plain line ('What the shepherd does for his sheep.'); the card shows it. When the reading is more than one chapter, name every chapter in the lead-in ('John 10 and 11'; a span of five or more as 'John 10 to 14'), let the lead-in and the focus cover the whole reading, and never point ahead to a scene in a later chapter, so the first chapter doesn't read as the whole of it. In payload.notes: ${READING_NOTES_GUIDANCE}`,
     doneWhen: "The passage is read.",
     expiresAfterDays: 1,
     plannable: true,
-    payload: z.object({ ref: z.string().trim().min(1).max(30), focus: z.string().trim().min(1).max(120).optional() }),
-    payloadHint: '{"ref": "NUM:14" | "NUM:14-16" | "PSA:23:1-6", "focus"?: "one line to read for"}',
-    card: ({ goalId, payload }) => ({ kind: "reading_card", goalId, ref_key: payload.ref, ...(payload.focus ? { focus: payload.focus } : {}) }),
+    // Notes are checked one by one in the validator and on the card (readingNotes); a bad one is left out, not the reading.
+    payload: z.object({ ref: z.string().trim().min(1).max(30), focus: z.string().trim().min(1).max(120).optional(), notes: z.array(z.unknown()).max(30).optional() }),
+    payloadHint:
+      '{"ref": "NUM:14" | "NUM:14-16" | "PSA:23:1-6", "focus"?: "one line to read for", "notes"?: [{"ref_key": "NUM:14:9", "kind": "look_for" | "context" | "for_you", "text": "the note", "phrase"?: "the verse\'s own words"}]}',
+    card: ({ goalId, payload }) => ({
+      kind: "reading_card",
+      goalId,
+      ref_key: payload.ref,
+      ...(payload.focus ? { focus: payload.focus } : {}),
+      ...(payload.notes?.length ? { notes: payload.notes } : {}),
+    }),
     check: (payload, { goal }) => {
       const ref = parseReadingRef(payload.ref);
       if (!ref) return "invalid_ref";

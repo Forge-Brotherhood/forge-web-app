@@ -15,10 +15,11 @@ test("the activity card kinds are known to the server, the tool and the prompt",
   for (const kind of kinds) assert.ok(GUIDE_BLOCK_KINDS.includes(kind), kind);
   const properties = (buildShowBlockTool(kinds).parameters as any).properties;
   assert.deepEqual(properties.kind.enum, kinds);
-  assert.ok(properties.prompt && properties.goalId && properties.ref_key);
+  assert.ok(properties.prompt && properties.goalId && properties.ref_key && properties.notes);
   const prompt = buildUiBlocksSystemPrompt(kinds);
   for (const kind of kinds) assert.ok(prompt.includes(`- ${kind}:`), kind);
   assert.match(prompt, /For a run of chapters, name every chapter/);
+  assert.match(prompt, /Notes are optional: short notes of yours, each pinned to one verse/);
 });
 
 test("reading references are checked and spelled out; the card carries no facts", async () => {
@@ -45,6 +46,25 @@ test("reading references are checked and spelled out; the card carries no facts"
     reference: "Numbers 14",
     fallback_text: "Reading: Numbers 14.",
   });
+  // Lumen's notes are checked one by one: a note outside the reading is left out, not the card.
+  const withNotes = await resolve(
+    {
+      kind: "reading_card",
+      goalId: "g1",
+      ref_key: "JHN:10-11",
+      notes: [
+        { ref_key: "jhn:10:3", kind: "look_for", text: "He calls his own by name.", phrase: "by name" },
+        { ref_key: "JHN:12:1", kind: "context", text: "Outside the reading." },
+        { kind: "context", text: "No verse." },
+      ],
+    },
+    ["g1"]
+  );
+  assert.ok(withNotes.ok);
+  assert.deepEqual(wire(withNotes.block).notes, [{ ref_key: "JHN:10:3", kind: "look_for", text: "He calls his own by name.", phrase: "by name" }]);
+  const noneKept = await resolve({ kind: "reading_card", goalId: "g1", ref_key: "JHN:10", notes: [{ ref_key: "JHN:12:1", kind: "context", text: "Outside." }] }, ["g1"]);
+  assert.ok(noneKept.ok);
+  assert.equal("notes" in wire(noneKept.block), false);
   assert.deepEqual(await resolve({ kind: "reading_card", goalId: "g1", ref_key: "XYZ:1" }), {
     ok: false,
     reason: "ref_key must be BOOK:CHAPTER, BOOK:FIRST-LAST or BOOK:CHAPTER:FIRST-LAST",

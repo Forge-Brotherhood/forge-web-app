@@ -29,7 +29,8 @@ const WORDING_CODES = new Set([
   "lead_in_misses_chapter",
   "recency_when_stale",
 ]);
-const isWording = (code: string) => WORDING_CODES.has(code) || (code.startsWith("card_") && code !== "card_failed");
+// A note of a reading's is held to the card's wording, under its own codes.
+const isWording = (code: string) => WORDING_CODES.has(code) || (code.startsWith("card_") && code !== "card_failed") || code.startsWith("note_");
 const isNoAnswer = (d: { what: string; code: string }) => (d.what === "model" && d.code === "failed") || (d.what === "output" && d.code === "invalid");
 
 const listDrops = (drops: BeatOutput["meta"]["dropped"]) => drops.map((d) => `${d.what}:${d.code}`).join(", ");
@@ -55,6 +56,7 @@ export const describeBeat = (output: BeatOutput): string => {
   for (const p of output.posts) {
     lines.push(`  [${p.reason}] ${p.message}`);
     if (p.card) lines.push(`    card: ${p.card.kind} ${(p.card as { fallback_text?: string }).fallback_text ?? ""}`.trimEnd());
+    for (const n of (p.card as { notes?: Array<{ ref_key: string; kind: string; text: string }> } | undefined)?.notes ?? []) lines.push(`    note on ${n.ref_key} (${n.kind}): ${n.text}`);
     if (p.notify) lines.push(`    notification: ${p.notify.text}`);
   }
   const plans = output.activities.filter((a) => a.action !== "create" || a.activity.status === "planned");
