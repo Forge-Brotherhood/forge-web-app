@@ -24,7 +24,9 @@ const MAX_READING_CHAPTERS = 10;
 
 /**
  * A reading the app can open: a chapter (NUM:14), a run of chapters (NUM:14-16) or a verse range
- * (PSA:23:1-6). Returns the canonical key and the words for it ("Numbers 14 to 16").
+ * (PSA:23:1-6). Returns the canonical key and the words for it: up to four chapters are each named
+ * ("John 10 and 11", "Numbers 14, 15 and 16"), so a run doesn't read as its first chapter; five or
+ * more read as a span ("John 10 to 14").
  */
 export const parseReadingRef = (raw: string): { refKey: string; reference: string } | null => {
   const m = raw.trim().toUpperCase().match(/^([1-3]?[A-Z]{2,3}):(\d{1,3})(?:-(\d{1,3})|:(\d{1,3})(?:-(\d{1,3}))?)?$/);
@@ -35,7 +37,9 @@ export const parseReadingRef = (raw: string): { refKey: string; reference: strin
   if (m[3]) {
     const last = Number(m[3]);
     if (last <= chapter || last - chapter + 1 > MAX_READING_CHAPTERS) return null;
-    return { refKey: `${m[1]}:${chapter}-${last}`, reference: `${book} ${chapter} to ${last}` };
+    const chapters = Array.from({ length: last - chapter + 1 }, (_, i) => chapter + i);
+    const words = chapters.length >= 5 ? `${chapter} to ${last}` : `${chapters.slice(0, -1).join(", ")} and ${last}`;
+    return { refKey: `${m[1]}:${chapter}-${last}`, reference: `${book} ${words}` };
   }
   if (m[4]) {
     const first = Number(m[4]);

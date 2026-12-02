@@ -26,6 +26,7 @@ const WORDING_CODES = new Set([
   "people_assignment",
   "opens_sensitive_subject",
   "reading_state_claim",
+  "lead_in_misses_chapter",
   "recency_when_stale",
 ]);
 const isWording = (code: string) => WORDING_CODES.has(code) || (code.startsWith("card_") && code !== "card_failed");

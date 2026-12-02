@@ -1,6 +1,6 @@
 import type { HeadsUpFact } from "@/lib/heartbeat/headsUpText";
 import { looksInstructional, looksSensitive } from "@/lib/chat/tools/contextTools";
-import { activityDefinition, type ActivityType } from "@/lib/heartbeat/activityRegistry";
+import { activityDefinition, chaptersOf, type ActivityType } from "@/lib/heartbeat/activityRegistry";
 import {
   PLAN_MAX_DAYS,
   MAX_ACTIVITIES_PER_DAY,
@@ -397,8 +397,18 @@ export async function validateBeat(args: {
           ]
         : [];
     const allowedNumbers = new Set(
-      [...(typeof payload?.ref === "string" ? [payload.ref] : []), ...leadInRefs].flatMap((ref) => numbersIn(ref.split(":").slice(1).join(":")))
+      [...(typeof payload?.ref === "string" ? [payload.ref] : []), ...leadInRefs].flatMap((ref) => [
+        ...numbersIn(ref.split(":").slice(1).join(":")),
+        // A run of chapters is named chapter by chapter ("John 10, 11 and 12").
+        ...chaptersOf(ref).map((c) => c.split(":")[1]),
+      ])
     );
+    // A lead-in to a run of chapters names each one (the first and last of five or more), so the
+    // first chapter doesn't read as the whole reading.
+    const readingChapters = type === "reading" ? chaptersOf(String(payload?.ref)).map((c) => c.split(":")[1]) : [];
+    const namedChapters = readingChapters.length >= 5 ? [readingChapters[0], readingChapters.at(-1)!] : readingChapters;
+    const said = new Set<string>(numbersIn(message));
+    const missesChapter = readingChapters.length > 1 && namedChapters.some((n) => !said.has(n));
     const families = sensitiveFamilies(message);
     const known = sensitiveFamilies(threadCorpus(state));
     const plain = withoutReferences(message);
@@ -423,6 +433,8 @@ export async function validateBeat(args: {
                         ? "opens_sensitive_subject"
                         : type === "reading" && READING_STATE_CLAIM.test(message)
                           ? "reading_state_claim"
+                          : missesChapter
+                            ? "lead_in_misses_chapter"
                           : isChurchLed && (numbersIn(plain).length > 0 || CHURCH_TIME_WORDS.test(plain))
                             ? "church_when_in_message"
                             : isChurchLed && ATTENDANCE_CLAIM.test(message)

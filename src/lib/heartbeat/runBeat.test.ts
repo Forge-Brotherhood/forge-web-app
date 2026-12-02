@@ -528,6 +528,14 @@ test("a reading's message is a lead-in that builds on what they made, and its fo
   const stillCount = await beat(brief, { posts: [reading({ message: "Numbers 14 is next. Read 3 chapters of Psalms." })] });
   assert.deepEqual(codes(stillCount), ["figures_in_message"]);
 
+  // A lead-in to a run of chapters names each one, so the first doesn't read as the whole reading.
+  const runBrief = { ...brief, goals: brief.goals.map((g) => (g.id === "g-bible" ? { ...g, nextReadings: ["NUM:14-16"] } : g)) };
+  const run3 = (message: string) => beat(runBrief, { posts: [reading({ message, payload: { ref: "NUM:14-16" } })] });
+  assert.deepEqual(codes(await run3("Today's is Numbers 14, 15 and 16.")), []);
+  assert.deepEqual(codes(await run3("Today's is Numbers 14. Listen for Caleb.")), ["lead_in_misses_chapter"]);
+  assert.deepEqual(codes(await run3("Today's is Numbers 14 and 16.")), ["lead_in_misses_chapter"]);
+  assert.match(ACTIVITY_REGISTRY.reading.guidance, /name every chapter/);
+
   // Without a focus the card is as before.
   const plain = await beat(brief, { posts: [reading()] });
   assert.equal("focus" in (plain.output.posts[0].card as object), false);
