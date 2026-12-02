@@ -46,6 +46,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function post(path: string, body: unknown, timeoutMs: number): Promise<any> {
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new Error("OPENAI_API_KEY not configured");
+  // timeoutMs covers every attempt together, so a slow call ends as an error inside its step rather than
+  // outlasting the function (Vercel ends one at 800 s, and a step runs alongside others in it).
+  const deadline = Date.now() + timeoutMs;
   for (let attempt = 1; ; attempt++) {
     let response: Response;
     try {
@@ -53,16 +56,16 @@ async function post(path: string, body: unknown, timeoutMs: number): Promise<any
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
       });
     } catch {
-      if (attempt < 3) {
+      if (attempt < 3 && deadline - Date.now() > 5000 * attempt + 30_000) {
         await sleep(5000 * attempt);
         continue;
       }
       throw new ModelError("OpenAI request failed");
     }
-    if (RETRY.has(response.status) && attempt < 3) {
+    if (RETRY.has(response.status) && attempt < 3 && deadline - Date.now() > 10_000 * attempt + 30_000) {
       await sleep(10_000 * attempt);
       continue;
     }
@@ -84,7 +87,7 @@ export const callKnowledgeModel: KnowledgeModel = async ({ model = MODEL, instru
       max_output_tokens: maxOutput,
       text: { format: { type: "json_object" } },
     },
-    600_000
+    300_000
   );
   const usage: Usage = res?.usage ?? {};
   if (res?.status === "incomplete") throw new ModelError(`OpenAI response incomplete: ${res?.incomplete_details?.reason ?? "unknown"}`, usage);

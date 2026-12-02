@@ -53,6 +53,17 @@ export async function openRefresh(churchId: string, layer: Layer): Promise<strin
 }
 
 const WANTED_MS = 14 * 86_400_000; // as the reader: a church nobody has wanted lately is not refreshed
+export const STALE_MS = 6 * 3_600_000; // a run still "running" after this has died: it holds no slot and is failed
+
+/**
+ * Fails runs still "running" past STALE_MS: their Workflow died (a function ended at its time limit)
+ * and they would block their church. A Workflow that wakes up later stops at a run that is not running.
+ */
+export async function failStaleRuns(now: Date): Promise<number> {
+  const stale = await prisma.churchKnowledgeRun.findMany({ where: { status: "running", startedAt: { lt: new Date(now.getTime() - STALE_MS) } }, select: { id: true } });
+  for (const r of stale) await finishRun(r.id, "failed", ["stale: still running after 6 hours"], now);
+  return stale.length;
+}
 
 /**
  * Churches with a layer due a refresh (plan §5), most overdue first, at most `take`: read before,
