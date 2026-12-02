@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { start } from "workflow/api";
 import { z } from "zod";
-import { dueRefreshes, finishRun, openFirstRead, openRefresh } from "@/lib/church/knowledge/store";
+import { dueRefreshes, failStaleRuns, finishRun, openFirstRead, openRefresh } from "@/lib/church/knowledge/store";
 import { firstRead, refresh } from "@/lib/church/knowledge/workflow";
 import { isCronAuthorized } from "@/lib/heartbeat/cronAuth";
 import { appNow } from "@/lib/devClock";
@@ -21,8 +21,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   if (process.env.CHURCH_KNOWLEDGE_READS !== "on") return NextResponse.json({ started: 0, off: true });
-  const summary = { due: 0, started: 0, skipped: 0, failed: 0 };
+  const summary = { stale: 0, due: 0, started: 0, skipped: 0, failed: 0 };
   try {
+    summary.stale = await failStaleRuns(appNow());
     const due = await dueRefreshes(appNow(), REFRESHES_PER_CALL);
     summary.due = due.length;
     for (const { churchId, layer } of due) {

@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { browserRenderer } from "./browser";
 import { runPhase } from "./phase";
 import { loadRun, saveRun, type Phase } from "./state";
-import { finishRun } from "./store";
+import { finishRun, STALE_MS } from "./store";
 
 /**
  * The Workflow's steps (church-knowledge-phase1-plan.md §3). Each takes the run id, loads the run,
@@ -13,7 +13,6 @@ import { finishRun } from "./store";
 
 const STEP_MS = 120_000;
 const MAX_RUNNING = 4; // church runs at a time across the app (plan §5)
-const STALE_MS = 6 * 3_600_000; // a run still "running" after this has died and holds no slot
 
 /** True when fewer than MAX_RUNNING runs that started before this one are still running. */
 export async function claimSlot(runId: string): Promise<boolean> {
@@ -26,6 +25,12 @@ export async function claimSlot(runId: string): Promise<boolean> {
 /** One step of the run: the current phase, up to STEP_MS of it. Returns the phase to run next. */
 export async function advance(runId: string): Promise<Phase> {
   "use step";
+  // A step delivered again after its function was ended can find its run already failed: stop there.
+  const { status } = await prisma.churchKnowledgeRun.findUniqueOrThrow({ where: { id: runId }, select: { status: true } });
+  if (status !== "running") {
+    console.info(JSON.stringify({ tag: "church.knowledge", event: "not-running", runId, status }));
+    return "done";
+  }
   const renderer = browserRenderer();
   try {
     const run = await loadRun(runId, renderer.render);
