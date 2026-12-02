@@ -12,6 +12,7 @@ import { checkPage, indexSource } from "./check";
 import { alwaysRead, choosePages } from "./choose";
 import { addSource, newKnowledge, textLines, type Knowledge } from "./context";
 import { chunkPage } from "./index";
+import { mapSite } from "./map";
 import type { KnowledgeModel } from "./model";
 import { noteText } from "./notes";
 import { readable, readEntries, readingOrder } from "./read";
@@ -62,6 +63,20 @@ test("a JavaScript site (Saddleback): a thin page is rendered, and a real gain s
   const before = k.cost.renders;
   await renderThin(k, { body: "<p>x</p>", finalUrl: "https://saddleback.com/about/" }, "A long static page ".repeat(20));
   assert.equal(k.cost.renders, before + 1);
+});
+
+test("a campus page as the website (Saddleback Lake Forest): the map reaches the rest of the site and its sitemap", async () => {
+  const campus = "https://saddleback.com/locations/campus-page/lake-forest-campus/";
+  const k = church(campus, {
+    pages: {
+      [campus]: `<html><body><a href="/about/">About</a><a href="/groups/">Groups</a><a href="https://other.example/x">Other</a><p>${"Lake Forest campus. Sundays 9 and 11 AM. ".repeat(20)}</p></body></html>`,
+      "https://saddleback.com/sitemap.xml": `<urlset><url><loc>https://saddleback.com/beliefs/</loc></url></urlset>`,
+    },
+  });
+  await mapSite(k);
+  const found = [...k.candidates.keys()];
+  for (const path of ["about", "groups", "beliefs"]) assert.ok(found.includes(`https://saddleback.com/${path}`), `${path} is a candidate`);
+  assert.ok(!found.some((u) => u.includes("other.example")), "another site's page is not");
 });
 
 test("pages sent as data (St. Mary): never read as text; rendered, without switching the site", async () => {

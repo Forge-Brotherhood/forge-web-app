@@ -21,16 +21,30 @@ export const normUrl = (u: string) => {
   }
 };
 
+// Hosts that hold many sites under paths. Anywhere else a website with a path (a campus page) is still
+// the whole host.
+const SHARED_HOST = /^(sites\.google\.com|[^.]+\.wixsite\.com)$/i;
+
+/** The path that bounds the church's site: on a shared host, the website's path (sites.google.com/view/x); else "". */
+export function sitePath(website: string): string {
+  try {
+    const w = new URL(website);
+    return SHARED_HOST.test(bareHost(w.host)) ? w.pathname.replace(/\/+$/, "") : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
- * The church's host and its www. twin (and, for a site under a path such as sites.google.com/view/x,
- * only addresses under that path).
+ * The church's host and its www. twin (and, for a site under a path on a shared host, only addresses
+ * under that path).
  */
 export function sameSite(url: string, website: string): boolean {
   try {
     const u = new URL(url);
     const w = new URL(website);
     if (bareHost(u.host) !== bareHost(w.host)) return false;
-    const base = w.pathname.replace(/\/+$/, "");
+    const base = sitePath(website);
     return !base || u.pathname === base || u.pathname.startsWith(base + "/");
   } catch {
     return false;
