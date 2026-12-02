@@ -41,6 +41,8 @@ export type Cost = { requests: number; renders: number; modelCalls: number; inpu
 
 /** Plan §0.2: a first read stops at 250 page reads or $1.50 (raised from $1 on 2026-12-01: the completeness pass roughly doubles the write cost), and leaves the rest for the next refresh. */
 export const FIRST_READ_BUDGET = { reads: 250, cents: 150 };
+/** A refresh re-reads one layer: the same page budget, so a directory carries on, and less to spend on writing. */
+export const REFRESH_BUDGET = { reads: 250, cents: 50 };
 
 export type Deps = {
   fetcher: Fetcher;
@@ -67,6 +69,8 @@ export type Knowledge = {
   pages: Map<string, Page>;
   /** Set when the model budget stopped the run, with the step it stopped in. */
   stopped: string | null;
+  /** The highest source ref number ever given, so a removed source's ref is never given again. */
+  lastRef: number;
   // The site, as the map and read steps learn it.
   homeUrl: string | null;
   inSite: (url: string) => boolean;
@@ -96,6 +100,7 @@ export function newKnowledge(church: KnowledgeChurch, today: string, deps: Deps,
     cost: { requests: 0, renders: 0, modelCalls: 0, inputTokens: 0, outputTokens: 0, cents: 0, byStep: {} },
     pages: new Map(),
     stopped: null,
+    lastRef: Math.max(0, ...sources.map((s) => Number(s.ref.slice(1)) || 0)),
     homeUrl: null,
     inSite: () => false,
     chrome: new Set(),
@@ -184,22 +189,25 @@ export async function get(k: Knowledge, url: string, step: string): Promise<Extr
 const PART = 30_000; // characters per part of a long page
 const MAX_PARTS = 8;
 
-/**
- * Adds a page read as one source, or a long page as several parts split at line ends (plan §3: long
- * pages are split, not cut). A page longer than MAX_PARTS parts keeps its first parts and the rest is
- * recorded as unread.
- */
-export function addSource(k: Knowledge, s: { url: string; kind: "church" | "outside"; role: Role; text: string; of?: "ways" | "events"; entryOf?: string }): Source {
+/** A page's text as parts split at line ends (plan §3: long pages are split, not cut); past MAX_PARTS the rest is recorded as unread. */
+function splitParts(k: Knowledge, url: string, text: string): string[] {
   const parts: string[] = [];
-  let rest = s.text;
+  let rest = text;
   while (rest.length > PART && parts.length < MAX_PARTS - 1) {
     const cut = rest.lastIndexOf("\n", PART) > PART / 2 ? rest.lastIndexOf("\n", PART) : PART;
     parts.push(rest.slice(0, cut));
     rest = rest.slice(cut).replace(/^\n+/, "");
   }
-  if (rest.length > PART) k.unread.push({ url: s.url, why: "cap", note: `page longer than ${MAX_PARTS} parts` });
+  if (rest.length > PART) k.unread.push({ url, why: "cap", note: `page longer than ${MAX_PARTS} parts` });
   parts.push(rest.slice(0, PART));
-  const added = parts.map((text, i) => {
+  return parts;
+}
+
+const hashText = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/** Adds a page read as one source, or a long page as several parts. */
+export function addSource(k: Knowledge, s: { url: string; kind: "church" | "outside"; role: Role; text: string; of?: "ways" | "events"; entryOf?: string }): Source {
+  const added = splitParts(k, s.url, s.text).map((text, i) => {
     const src: Source = {
       ref: nextRef(k),
       url: s.url,
@@ -209,7 +217,7 @@ export function addSource(k: Knowledge, s: { url: string; kind: "church" | "outs
       ...(s.of ? { of: s.of } : {}),
       ...(s.entryOf ? { entryOf: s.entryOf } : {}),
       fetchedAt: new Date().toISOString(),
-      textHash: createHash("sha256").update(text).digest("hex").slice(0, 16),
+      textHash: hashText(text),
       text,
       notes: null,
     };
@@ -220,7 +228,45 @@ export function addSource(k: Knowledge, s: { url: string; kind: "church" | "outs
   return added[0];
 }
 
-const nextRef = (k: Knowledge) => `s${Math.max(0, ...k.sources.map((s) => Number(s.ref.slice(1)) || 0)) + 1}`;
+/**
+ * A page read again (a refresh): each part whose text changed keeps its ref and loses its notes, a new
+ * part is added, a part the page no longer has is removed. Returns whether anything changed.
+ */
+export function replaceSource(k: Knowledge, url: string, text: string): boolean {
+  const old = k.sources.filter((s) => s.url === url).sort((a, b) => a.part - b.part);
+  if (!old.length) return false;
+  const parts = splitParts(k, url, text);
+  let changed = false;
+  parts.forEach((part, i) => {
+    const s = old[i];
+    if (!s) {
+      const { ref: _ref, part: _part, ...rest } = old[0];
+      const src: Source = { ...rest, ref: nextRef(k), part: i + 1, fetchedAt: new Date().toISOString(), textHash: hashText(part), text: part, notes: null };
+      k.sources.push(src);
+      k.index.set(src.ref, indexSource(part));
+      changed = true;
+    } else if (s.textHash !== hashText(part)) {
+      Object.assign(s, { text: part, textHash: hashText(part), fetchedAt: new Date().toISOString(), notes: null });
+      k.index.set(s.ref, indexSource(part));
+      changed = true;
+    }
+  });
+  if (old.length > parts.length) {
+    removeSources(k, (s) => s.url === url && s.part > parts.length);
+    changed = true;
+  }
+  return changed;
+}
+
+/** Removes the sources that match (a page that is gone). Returns them. */
+export function removeSources(k: Knowledge, match: (s: Source) => boolean): Source[] {
+  const removed = k.sources.filter(match);
+  k.sources = k.sources.filter((s) => !match(s));
+  for (const s of removed) k.index.delete(s.ref);
+  return removed;
+}
+
+const nextRef = (k: Knowledge) => `s${++k.lastRef}`;
 
 export const textLines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 /** Readable characters beyond the lines every page shares with the home page (menus, footer). */

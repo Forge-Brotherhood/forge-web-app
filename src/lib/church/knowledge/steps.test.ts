@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Fetcher, type FetchLike } from "@/lib/church/reader/fetcher";
 import { newKnowledge, type Knowledge, type Source } from "./context";
+import { dueLayer, type Layer } from "./layers";
 import type { KnowledgeModel } from "./model";
-import { applyCursor, cursorOf, type Phase } from "./state";
+import { applyCursor, cursorOf, refreshCursor, type Phase } from "./state";
 import { runPhase } from "./phase";
 
 // A read carried across Workflow steps (church-knowledge-phase1-plan.md §3) ends where a read done in
@@ -16,7 +17,7 @@ const page = (topic: string, links: string[]) => `<html><body><nav><a href="/abo
   .split("\n")
   .map((l) => `<p>${l}</p>`)
   .join("")}${links.map((l) => `<a href="${l}">${l}</a>`).join(" ")}</main></body></html>`;
-const PAGES: Record<string, string> = {
+const SITE_PAGES: Record<string, string> = {
   [SITE]: page("welcome", []),
   [`${SITE}about/`]: page("history", ["/staff/"]),
   [`${SITE}staff/`]: page("staff", []),
@@ -27,7 +28,9 @@ const PAGES: Record<string, string> = {
   [`${SITE}groups/youth/`]: page("youth night", []),
   [`${SITE}groups/seniors/`]: page("seniors lunch", []),
 };
+let PAGES: Record<string, string> = { ...SITE_PAGES };
 const ROLES: Record<string, string> = { about: "about", staff: "about", beliefs: "beliefs", groups: "directory" };
+const calls = { notes: 0, write: 0 };
 
 const model: KnowledgeModel = async (call) => {
   const usage = { input_tokens: 100, output_tokens: 50 };
@@ -38,43 +41,55 @@ const model: KnowledgeModel = async (call) => {
     return { json: { pages: top.map((url) => ({ url, role: ROLES[new URL(url).pathname.split("/")[1]] ?? "other-useful", of: "ways" })) }, usage };
   }
   if (call.input.includes("<<<PAGE")) {
+    calls.notes++;
     const notes = [...call.input.matchAll(/<<<PAGE (s\d+)\n([\s\S]*?)\nPAGE \1>>>/g)].map((m) => ({ id: m[1], notes: m[2].split("\n").find((l) => /line 1 /.test(l)) ?? "" }));
     return { json: { notes }, usage };
   }
   // A write call: one entry per note, citing it.
+  calls.write++;
   const file = call.input.match(/\b([a-z0-9-]+\.md)\b/)?.[1] ?? "page.md";
   const entries = [...call.input.matchAll(/^\[(s\d+)\] [^\n]*\n([^\n]+)/gm)].map((m) => `### ${m[2].split(" line")[0]}\n\n${m[2]} [${m[1]}]`);
   return { json: { pages: [{ file, markdown: `# ${file}\n\n${entries.join("\n\n")}` }] }, usage };
 };
 
-function knowledge(sources: Source[]): Knowledge {
+function knowledge(sources: Source[], reads: number): Knowledge {
   const fetch: FetchLike = async (url) => {
     if (new URL(url).pathname === "/robots.txt") return new Response("", { status: 404 });
     const body = PAGES[url];
     return body == null ? new Response("not found", { status: 404 }) : new Response(body, { status: 200, headers: { "content-type": "text/html" } });
   };
-  return newKnowledge({ name: "Test Church", website: SITE }, "2026-11-30", { fetcher: new Fetcher({ fetch, maxRequests: 1000, hostGapMs: 0 }), model, budget: { reads: 250, cents: 150 }, sleep: async () => undefined }, sources);
+  return newKnowledge({ name: "Test Church", website: SITE }, "2026-11-30", { fetcher: new Fetcher({ fetch, maxRequests: 1000, hostGapMs: 0 }), model, budget: { reads, cents: 150 }, sleep: async () => undefined }, sources);
 }
 
-async function read(until: () => number) {
-  let sources: Source[] = [];
-  let cursor: any = {};
+type RunOpts = { until?: () => number; sources?: Source[]; cursor?: any; layer?: Layer | null; stopAt?: Phase; reads?: number };
+
+/** A first read (or, given a layer and the last run's sources and cursor, a refresh) carried step by step until `stopAt`. */
+async function read(opts: RunOpts = {}) {
+  const { until = () => Infinity, layer = null, stopAt = "index", reads = 250 } = opts;
+  let sources: Source[] = opts.sources ?? [];
+  let cursor: any = JSON.parse(JSON.stringify(opts.cursor ?? {})); // as the database keeps it
   let steps = 0;
-  for (let phase: Phase = "map"; phase !== "index"; steps++) {
+  let k!: Knowledge;
+  const touched: string[] = [];
+  for (let phase: Phase = cursor.phase ?? "map"; phase !== stopAt; steps++) {
     assert.ok(steps < 200, "the run ends");
-    const k = knowledge(JSON.parse(JSON.stringify(sources)));
+    k = knowledge(JSON.parse(JSON.stringify(sources)), reads);
     if (cursor.phase) applyCursor(k, cursor);
-    const run = { k, phase, queue: cursor.queue ?? [], jobsDone: cursor.jobsDone ?? 0, churchId: "c1" };
+    const run = { k, phase, queue: cursor.queue ?? [], jobsDone: cursor.jobsDone ?? 0, touched: cursor.touched ?? [], churchId: "c1", layer };
     phase = await runPhase(run, until());
     cursor = JSON.parse(JSON.stringify(cursorOf(run, phase)));
     sources = k.sources;
+    touched.splice(0, touched.length, ...run.touched);
   }
-  return { sources, cursor, steps };
+  return { sources, cursor, steps, k, touched };
 }
 
+/** A refresh of `layer` after `last`, as the cron would open it, stopping before who-they-are (which reads the database). */
+const refreshAfter = (last: Awaited<ReturnType<typeof read>>, layer: Layer, reads = 250) => read({ sources: last.sources, cursor: refreshCursor(last.cursor), layer, stopAt: "who", reads });
+
 test("a read carried across steps ends where a read in one go does", async () => {
-  const oneGo = await read(() => Infinity);
-  const stepped = await read(() => 0);
+  const oneGo = await read();
+  const stepped = await read({ until: () => 0 });
   assert.ok(stepped.steps > oneGo.steps, `stepped in more steps (${stepped.steps} vs ${oneGo.steps})`);
   const shape = (r: typeof oneGo) => r.sources.map((s) => `${s.ref} ${s.role} ${s.entryOf ?? ""} ${s.url} ${s.notes}`);
   assert.deepEqual(shape(stepped), shape(oneGo));
@@ -85,4 +100,81 @@ test("a read carried across steps ends where a read in one go does", async () =>
   assert.ok(Object.keys(pages(oneGo)).length >= 3, "pages were written");
   assert.deepEqual(stepped.cursor.directories, oneGo.cursor.directories);
   assert.equal(stepped.cursor.fetcher.requests, oneGo.cursor.fetcher.requests, "robots.txt was not fetched again in later steps");
+});
+
+const shapeOf = (srcs: Source[]) => srcs.map((s) => `${s.ref} ${s.url} ${s.textHash} ${s.notes}`);
+
+test("a refresh of a site that has not changed takes no notes and writes nothing", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  for (const layer of ["teaching", "ways", "foundations"] as Layer[]) {
+    Object.assign(calls, { notes: 0, write: 0 });
+    const r = await refreshAfter(first, layer);
+    assert.deepEqual(shapeOf(r.sources), shapeOf(first.sources), `${layer}: sources unchanged`);
+    assert.deepEqual(calls, { notes: 0, write: 0 }, `${layer}: no model calls`);
+    assert.equal(r.k.pages.size, 0, `${layer}: nothing written`);
+  }
+});
+
+test("a changed page keeps its ref, and only its own section is written again", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  const men = first.sources.find((s) => s.url.endsWith("/groups/men/"))!;
+  PAGES[men.url] = page("men's breakfast moved to saturdays", []);
+  Object.assign(calls, { notes: 0, write: 0 });
+  const r = await refreshAfter(first, "ways");
+  const after = r.sources.find((s) => s.url === men.url)!;
+  assert.equal(after.ref, men.ref, "same ref");
+  assert.notEqual(after.textHash, men.textHash);
+  assert.match(after.notes ?? "", /saturdays/, "notes taken again");
+  assert.equal(calls.notes, 1, "only the changed page");
+  assert.deepEqual(r.touched, ["ways-to-belong"]);
+  assert.ok(r.k.pages.size > 0 && [...r.k.pages.values()].every((p) => p.section === "ways-to-belong"), "only ways to belong written");
+  assert.deepEqual(shapeOf(r.sources.filter((s) => s.url !== men.url)), shapeOf(first.sources.filter((s) => s.url !== men.url)), "nothing else changed");
+  // The same change seen by the foundations layer is not its business.
+  Object.assign(calls, { notes: 0, write: 0 });
+  const other = await refreshAfter(first, "foundations");
+  assert.deepEqual(calls, { notes: 0, write: 0 });
+  assert.deepEqual(other.touched, []);
+});
+
+test("an entry gone from its directory is removed, and a new one is read", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  const before = first.cursor.directories[0];
+  delete PAGES[`${SITE}groups/seniors/`];
+  PAGES[`${SITE}groups/`] = page("groups", ["/groups/men/", "/groups/women/", "/groups/youth/", "/groups/kids/"]);
+  PAGES[`${SITE}groups/kids/`] = page("kids club", []);
+  const r = await refreshAfter(first, "ways");
+  const entries = r.sources.filter((s) => s.entryOf).map((s) => new URL(s.url).pathname).sort();
+  assert.deepEqual(entries, ["/groups/kids/", "/groups/men/", "/groups/women/", "/groups/youth/"]);
+  assert.equal(r.cursor.directories[0].found, 4);
+  assert.equal(r.cursor.directories[0].read, 4);
+  assert.equal(before.read, 4);
+  const removed = first.sources.find((s) => s.url.endsWith("/seniors/"))!;
+  assert.ok(Number(r.sources.find((s) => s.url.endsWith("/kids/"))!.ref.slice(1)) > Number(removed.ref.slice(1)), "a removed ref is never given again");
+  assert.deepEqual(r.touched, ["ways-to-belong"]);
+});
+
+test("a directory the budget stopped part-way carries on at the next refresh", async () => {
+  PAGES = { ...SITE_PAGES };
+  const full = await read();
+  const first = await read({ reads: full.cursor.fetcher.requests - 2 });
+  const d = first.cursor.directories[0];
+  assert.ok(d.read < 4 && d.queue.length === 4 - d.read, `stopped part-way (${d.read} of 4 read)`);
+  const r = await refreshAfter(first, "ways");
+  assert.equal(r.sources.filter((s) => s.entryOf && s.role !== "directory").length, 4, "every entry read");
+  assert.equal(r.cursor.directories[0].queue.length, 0);
+});
+
+test("the most overdue layer is due: teaching daily (12 hours on Sunday and Monday), ways weekly, foundations monthly", () => {
+  const h = 3_600_000;
+  const wed = new Date("2026-12-02T12:00:00Z");
+  const first = new Date(wed.getTime() - 2 * h);
+  assert.equal(dueLayer(wed, first, {}), null, "nothing due two hours after the first read");
+  assert.equal(dueLayer(wed, new Date(wed.getTime() - 25 * h), {})?.layer, "teaching");
+  assert.equal(dueLayer(wed, new Date(wed.getTime() - 8 * 24 * h), { teaching: new Date(wed.getTime() - h) })?.layer, "ways");
+  assert.equal(dueLayer(wed, new Date(wed.getTime() - 31 * 24 * h), { teaching: new Date(wed.getTime() - 25 * h), ways: new Date(wed.getTime() - h) })?.layer, "foundations", "the most overdue first");
+  const sun = new Date("2026-12-06T12:00:00Z");
+  assert.equal(dueLayer(sun, first, { teaching: new Date(sun.getTime() - 13 * h) })?.layer, "teaching", "twice a day on Sunday");
 });
