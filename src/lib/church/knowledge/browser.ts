@@ -2,6 +2,7 @@ import type { Browser } from "playwright-core";
 import { USER_AGENT, type FetchLike } from "@/lib/church/reader/fetcher";
 import { publicFetch } from "@/lib/church/reader/publicFetch";
 import type { RenderPage } from "./render";
+import { hostOf } from "./site";
 
 /**
  * Headless Chromium for pages drawn by JavaScript (church-knowledge-phase1-plan.md §3.1). A church
@@ -31,11 +32,17 @@ export function browserRenderer(fetch: FetchLike = publicFetch): Renderer {
     async render(url) {
       browser ??= launch();
       const context = await (await browser).newContext({ userAgent: USER_AGENT, serviceWorkers: "block" });
+      // Counts only, never addresses beyond the host or any page text: why a page drew less than it should.
+      const started = Date.now();
+      const seen = { requests: 0, failed: 0, badStatus: 0, bytes: 0, largest: 0, gotoError: null as string | null };
       try {
         await context.routeWebSocket(/.*/, (ws) => ws.close());
         await context.route("**/*", async (route) => {
           const req = route.request();
           if (SKIP.has(req.resourceType()) || !/^https?:/.test(req.url())) return route.abort();
+          seen.requests++;
+          const asked = Date.now();
+          let bytes = 0;
           try {
             const headers: Record<string, string> = { ...req.headers(), "user-agent": USER_AGENT };
             delete headers.cookie;
@@ -50,12 +57,22 @@ export function browserRenderer(fetch: FetchLike = publicFetch): Renderer {
               init = { ...init, method: "GET", body: undefined };
               res = await fetch(target, init);
             }
+            const body = Buffer.from(await res.arrayBuffer());
+            bytes = body.length;
+            seen.bytes += bytes;
+            seen.largest = Math.max(seen.largest, bytes);
+            if (res.status >= 400) {
+              seen.badStatus++;
+              logRequest(url, req.url(), req.resourceType(), `status ${res.status}`, Date.now() - asked, bytes);
+            }
             await route.fulfill({
               status: res.status,
               headers: Object.fromEntries([...res.headers].filter(([name]) => !DROP_HEADERS.has(name))),
-              body: Buffer.from(await res.arrayBuffer()),
+              body,
             });
-          } catch {
+          } catch (e) {
+            seen.failed++;
+            logRequest(url, req.url(), req.resourceType(), errorKind(e), Date.now() - asked, bytes);
             await route.abort().catch(() => undefined);
           }
         });
@@ -78,12 +95,18 @@ export function browserRenderer(fetch: FetchLike = publicFetch): Renderer {
               null,
               { timeout: SETTLE_TIMEOUT_MS, polling: 250 }
             )
-            .catch(() => undefined);
-        } catch {
+            .catch(() => {
+              seen.gotoError = "settle timeout";
+            });
+        } catch (e) {
           // A page that never goes quiet still has whatever it drew by now.
+          seen.gotoError = errorKind(e);
         }
-        return { html: await page.content(), finalUrl: page.url() };
-      } catch {
+        const html = await page.content();
+        console.info(JSON.stringify({ tag: "church.knowledge.render", event: "rendered", host: hostOf(url), ms: Date.now() - started, ...seen, htmlChars: html.length }));
+        return { html, finalUrl: page.url() };
+      } catch (e) {
+        console.info(JSON.stringify({ tag: "church.knowledge.render", event: "render-failed", host: hostOf(url), ms: Date.now() - started, error: errorKind(e) }));
         return null;
       } finally {
         await context.close().catch(() => undefined);
@@ -94,6 +117,17 @@ export function browserRenderer(fetch: FetchLike = publicFetch): Renderer {
       browser = null;
     },
   };
+}
+
+/** An error's name and code ("TimeoutError", "TypeError:ECONNRESET"), never its message, which can carry an address. */
+function errorKind(e: unknown): string {
+  if (!(e instanceof Error)) return "unknown";
+  const code = (e as { code?: unknown }).code ?? (e.cause as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? `${e.name}:${code}` : e.name;
+}
+
+function logRequest(pageUrl: string, url: string, type: string, error: string, ms: number, bytes: number) {
+  console.info(JSON.stringify({ tag: "church.knowledge.render", event: "request-failed", page: hostOf(pageUrl), host: hostOf(url), type, error, ms, bytes }));
 }
 
 /** On Vercel, the Chromium built for its functions; locally, the installed Chrome. */
