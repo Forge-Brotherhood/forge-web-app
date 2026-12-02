@@ -633,6 +633,14 @@ model Church {
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
   items        ChurchItem[]
+  /// When a knowledge run last finished (church-knowledge-phase1-plan.md §4).
+  knowledgeReadAt  DateTime?
+  /// The coverage note as data: per section counts, directories (true count and read so far), what
+  /// could not be read and why.
+  coverage         Json                 @default("{}")
+  knowledgeSources ChurchSource[]
+  knowledgePages   ChurchPage[]
+  knowledgeRuns    ChurchKnowledgeRun[]
 
   @@index([status, lastWantedAt])
 }
@@ -664,4 +672,103 @@ model ChurchItem {
   lastSeenAt  DateTime @default(now())
 
   @@index([churchId, kind])
+}
+
+// Church knowledge (church-knowledge-phase1-plan.md §4): pages read from a church's public website, the
+// knowledge pages written and checked from them, their search chunks and the runs that build them.
+// Public information only: no table has a user id, and no page text is kept in a run's errors.
+
+/// One page or feed read for a church's knowledge base. A long page is split into parts, one row each.
+model ChurchSource {
+  id        String    @id @default(uuid())
+  churchId  String
+  church    Church    @relation(fields: [churchId], references: [id], onDelete: Cascade)
+  /// The id knowledge pages cite, e.g. "s14"; never reused within a church.
+  ref       String
+  url       String
+  /// 1 for a whole page; 2, 3, … for the later parts of a long one.
+  part      Int       @default(1)
+  kind      String // "church" | "outside"
+  /// "home" | "about" | "beliefs" | "gathering" | "ways" | "events" | "teaching" | "next-steps" | "campus" |
+  /// "directory" | "other-useful" | "outside"
+  role      String
+  /// What a directory's entries are: "ways" | "events".
+  of        String?
+  /// The ref of the directory listing this page is an entry of.
+  entryOf   String?
+  fetchedAt DateTime
+  textHash  String
+  /// The readable text, at most one part's worth.
+  text      String
+  notes     String?
+  /// The textHash the notes were taken from: unchanged text keeps its notes.
+  notesHash String?
+
+  @@unique([churchId, ref])
+  @@unique([churchId, url, part])
+}
+
+/// One checked knowledge page, e.g. "ways-to-belong". Only the current version is kept.
+model ChurchPage {
+  id        String            @id @default(uuid())
+  churchId  String
+  church    Church            @relation(fields: [churchId], references: [id], onDelete: Cascade)
+  /// The page's name without ".md", e.g. "ways-to-belong" or "ways-connect-group-dalton".
+  file      String
+  /// The write section it came from, e.g. "gathering", "ways-to-belong", "other", "who-they-are".
+  section   String
+  /// Checked Markdown: every sentence carries its citations ([s14]) or [inferred].
+  markdown  String
+  /// "YYYY-MM-DD": the page is past after this day (every entry on it carries an end).
+  ends      String?
+  version   Int               @default(1)
+  /// ChurchSource ids the page cites.
+  sourceIds String[]          @default([])
+  /// The claim check's report: sentences kept, dropped and why.
+  check     Json              @default("{}")
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  chunks    ChurchPageChunk[]
+
+  @@unique([churchId, file])
+}
+
+/// A search chunk of a knowledge page. The embedding is text-embedding-3-small (1536 dimensions),
+/// searched with raw SQL; its HNSW index is made in the migration.
+model ChurchPageChunk {
+  id        String                       @id @default(uuid())
+  pageId    String
+  page      ChurchPage                   @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  ord       Int
+  text      String
+  embedding Unsupported("vector(1536)")?
+
+  @@unique([pageId, ord])
+}
+
+/// One knowledge run: costs and counts only, never page text. At most one "running" run per church
+/// (a partial unique index in the migration).
+model ChurchKnowledgeRun {
+  id           String    @id @default(uuid())
+  churchId     String
+  church       Church    @relation(fields: [churchId], references: [id], onDelete: Cascade)
+  kind         String // "first" | "refresh"
+  /// A refresh's layer: "teaching" | "ways" | "foundations".
+  layer        String?
+  status       String    @default("running") // "running" | "done" | "failed"
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+  requests     Int       @default(0)
+  renders      Int       @default(0)
+  modelCalls   Int       @default(0)
+  inputTokens  Int       @default(0)
+  outputTokens Int       @default(0)
+  costCents    Float     @default(0)
+  /// Where the run is, e.g. each directory's unread entries, for the next step or refresh.
+  cursor       Json      @default("{}")
+  /// Step and code only, e.g. "notes: OpenAI 429".
+  errors       String[]  @default([])
+
+  @@index([churchId, startedAt])
+  @@index([status])
 }
