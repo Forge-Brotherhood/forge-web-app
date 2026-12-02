@@ -18,11 +18,15 @@ test("the activity card kinds are known to the server, the tool and the prompt",
   assert.ok(properties.prompt && properties.goalId && properties.ref_key);
   const prompt = buildUiBlocksSystemPrompt(kinds);
   for (const kind of kinds) assert.ok(prompt.includes(`- ${kind}:`), kind);
+  assert.match(prompt, /For a run of chapters, name every chapter/);
 });
 
 test("reading references are checked and spelled out; the card carries no facts", async () => {
   assert.deepEqual(parseReadingRef(" num:14 "), { refKey: "NUM:14", reference: "Numbers 14" });
-  assert.deepEqual(parseReadingRef("NUM:14-16"), { refKey: "NUM:14-16", reference: "Numbers 14 to 16" });
+  assert.deepEqual(parseReadingRef("NUM:14-16"), { refKey: "NUM:14-16", reference: "Numbers 14, 15 and 16" });
+  assert.equal(parseReadingRef("JHN:10-11")?.reference, "John 10 and 11");
+  assert.equal(parseReadingRef("JHN:10-13")?.reference, "John 10, 11, 12 and 13");
+  assert.equal(parseReadingRef("JHN:10-14")?.reference, "John 10 to 14");
   assert.deepEqual(parseReadingRef("PSA:23:1-6"), { refKey: "PSA:23:1-6", reference: "Psalms 23:1-6" });
   assert.deepEqual(parseReadingRef("PSA:23:4"), { refKey: "PSA:23:4", reference: "Psalms 23:4" });
   for (const bad of ["XYZ:1", "NUM", "NUM:0", "NUM:16-14", "NUM:14-14", "NUM:1-12", "NUM:14:5-2", "NUM:14-16:2"]) {

@@ -48,7 +48,7 @@ const TIME_WORD = /\b(morning|afternoon|evening|tonight)\b/gi;
 
 const numbersIn = (text: string) => text.match(/\d+/g) ?? [];
 
-/** The words for a reference ("John 3", "1 John 2", "Numbers 14 to 16"), or null if it is not one. */
+/** The words for a reference ("John 3", "1 John 2", "Numbers 14, 15 and 16"), or null if it is not one. */
 export const passageWords = (ref: string): string | null => parseReadingRef(ref)?.reference ?? null;
 
 /** Every passage reference the brief holds. */
