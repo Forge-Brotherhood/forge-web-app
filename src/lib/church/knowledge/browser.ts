@@ -15,8 +15,10 @@ import { hostOf } from "./site";
  */
 
 const SKIP = new Set(["image", "media", "font"]);
-const REQUEST_TIMEOUT_MS = 15_000;
-const PAGE_TIMEOUT_MS = 30_000;
+// A page's own data can be slow from Vercel: Saddleback's group finder loads every group in one
+// 1.8 MB answer that took 13-15 s there (1 s locally), and with 15 s it was cut off.
+const REQUEST_TIMEOUT_MS = 30_000;
+const PAGE_TIMEOUT_MS = 45_000;
 const SETTLE_TIMEOUT_MS = 8_000;
 const MAX_REDIRECTS = 5;
 // Nothing listens here: anything the browser tries to fetch on its own fails.
