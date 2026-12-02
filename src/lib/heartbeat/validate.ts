@@ -1,4 +1,5 @@
-import type { HeadsUpFact } from "@/lib/heartbeat/headsUpText";
+import { quotesBrief, type HeadsUpFact } from "@/lib/heartbeat/headsUpText";
+import { readingNotes } from "@/lib/guide/readingNotes";
 import { looksInstructional, looksSensitive } from "@/lib/chat/tools/contextTools";
 import { activityDefinition, chaptersOf, type ActivityType } from "@/lib/heartbeat/activityRegistry";
 import {
@@ -369,6 +370,16 @@ export async function validateBeat(args: {
       if (activitiesPosted >= decision.budget.activitiesLeft) {
         reject("activity_budget");
         continue;
+      }
+      // A reading's notes are held to the card's wording one by one, and never repeat what the brief
+      // holds about the person. A note that fails is left out; the reading still goes.
+      if (type === "reading" && payload.notes) {
+        const notes = readingNotes(parseReadingRef(String(payload.ref))!.refKey, payload.notes).filter((n) => {
+          const code = cardTextDrop(type, { focus: n.text }, state) ?? (quotesBrief(n.text, brief) ? "card_from_brief" : null);
+          if (code) drop(`note ${n.ref_key}`, code.replace(/^card_/, "note_"));
+          return !code;
+        });
+        payload = { ...payload, notes };
       }
     }
 

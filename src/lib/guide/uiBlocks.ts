@@ -17,6 +17,7 @@ import {
 } from "@/lib/goals/goalTypes";
 import { STUDY_NOTE_SOURCE, checkFamilyTree, checkTimeline, tableProblem } from "@/lib/guide/studyCards";
 import { parseReadingRef } from "@/lib/bible/refKey";
+import { READING_NOTES_GUIDANCE, readingNotes, type ReadingNote } from "@/lib/guide/readingNotes";
 import type { FoundPlace } from "@/lib/chat/tools/churchTools";
 import { KIND_LABEL, occasionLine, passagesInWords, readsPassage, sourceHost, type HandedOut } from "@/lib/church/chatChurch";
 
@@ -264,6 +265,8 @@ export type GuideBlock =
       reference: string;
       /** One line to read for, in the Guide's words, when a beat's lead-in gave one. */
       focus?: string;
+      /** Lumen's notes, each pinned to a verse of the reading; the reader shows a dot beside the verse. */
+      notes?: ReadingNote[];
       /** The activity this card belongs to, when a heartbeat beat posted it. */
       activityId?: string;
       occasion?: Occasion;
@@ -579,6 +582,8 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
     goalId: z.string().trim().min(1).max(128),
     ref_key: z.string().trim().min(1).max(30),
     focus: optionalText(120),
+    // Each note is checked on its own in readingNotes; one that fails is left out, not the card.
+    notes: z.array(z.unknown()).max(30).optional(),
     occasion: occasionArg,
   }),
   z.object({
@@ -840,6 +845,20 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
         },
       },
       focus: { type: "string", description: "family_tree only, optional: the id of the person the question is about." },
+      notes: {
+        type: "array",
+        description: "reading_card only, optional: your notes on the reading, each pinned to one verse of it (see reading_card).",
+        items: {
+          type: "object",
+          properties: {
+            ref_key: { type: "string", description: "The one verse it is about, inside the reading: BOOK:CHAPTER:VERSE, e.g. JHN:10:3." },
+            kind: { type: "string", enum: ["look_for", "context", "for_you"] },
+            text: { type: "string", description: "The note, 40 words at most." },
+            phrase: { type: "string", description: "Optional: a few of the verse's own words the note is about, exactly as the verse has them." },
+          },
+          required: ["ref_key", "kind", "text"],
+        },
+      },
       placeId: { type: "string", description: "church_card only: the placeId of one place from this turn's find_church results." },
       placeIds: { type: "array", items: { type: "string" }, description: "church_list only: 1 to 5 placeIds from this turn's find_church results, in the order the results gave them." },
       itemId: { type: "string", description: "church_item only: the itemId of one item of their church you were given in this reply (the church headline or look_up_church)." },
@@ -908,7 +927,7 @@ export const buildUiBlocksSystemPrompt = (kinds: GuideBlockKind[], passage: Pass
     goal_progress:
       "- goal_progress: inside a goal's own conversation, when the user asks how they are doing or where things stand, or when seeing it would help them. Give this goal's goalId. The app fills in every figure and date from their own records, so never state or estimate those yourself, and say how it is going in a sentence of your own, never as a score. Show at most one goal card per reply.",
     reading_card:
-      "- reading_card: inside a goal's own conversation, when you are offering the user a specific reading to do. Give this goal's goalId and ref_key for the passage (a chapter, a run of chapters, or a verse range). It points to the passage and does not show its text; the app fills in the time it takes and the Read button. Say a sentence of your own first, say what the reading is, and never say whether they have already read it. For a run of chapters, name every chapter ('John 10 and 11'; five or more as 'John 10 to 14'), speak to the whole reading, and never point ahead to a scene in a later chapter, so the first chapter doesn't read as all of it. Show at most one goal card per reply.",
+      `- reading_card: inside a goal's own conversation, when you are offering the user a specific reading to do. Give this goal's goalId and ref_key for the passage (a chapter, a run of chapters, or a verse range). It points to the passage and does not show its text; the app fills in the time it takes and the Read button. Say a sentence of your own first, say what the reading is, and never say whether they have already read it. For a run of chapters, name every chapter ('John 10 and 11'; five or more as 'John 10 to 14'), speak to the whole reading, and never point ahead to a scene in a later chapter, so the first chapter doesn't read as all of it. Show at most one goal card per reply. ${READING_NOTES_GUIDANCE}`,
     prompt_card:
       "- prompt_card: inside a goal's own conversation, when you want the user to write on one question. Give this goal's goalId and the question as prompt. Say a sentence of your own first, and do not repeat the question in your prose. Show at most one goal card per reply.",
     journal_card:
@@ -1263,6 +1282,7 @@ export async function resolveShowBlockCall(args: {
     if (occasion && !args.handedOut!.items.get(occasion.itemId)!.passages.some((p) => readsPassage(ref.refKey, p))) {
       return { ok: false, reason: "a reading_card with an occasion must read one of that item's passages" };
     }
+    const notes = readingNotes(ref.refKey, input.notes);
     return {
       ok: true,
       block: {
@@ -1274,6 +1294,7 @@ export async function resolveShowBlockCall(args: {
         ref_key: ref.refKey,
         reference: ref.reference,
         ...(input.focus ? { focus: input.focus } : {}),
+        ...(notes.length ? { notes } : {}),
         ...(occasion ? { occasion } : {}),
         fallback_text: `Reading: ${ref.reference}.${input.focus ? ` Read for: ${input.focus}` : ""}`,
       },

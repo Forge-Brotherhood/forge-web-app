@@ -492,7 +492,13 @@ test("coming back after the reading begins a reflection, led by what they made b
       goalId: "goal-1",
       reflection: {
         ref: "JHN:10",
-        made: { highlights: ["JHN:10:14"], notes: [{ ref: "JHN:10:14", text: "He knows me first." }], questions: ["What does lay down his life mean?"], minutes: 11 },
+        made: {
+          highlights: ["JHN:10:14"],
+          notes: [{ ref: "JHN:10:14", text: "He knows me first." }],
+          questions: ["What does lay down his life mean?"],
+          minutes: 11,
+          openedNotes: [{ ref: "JHN:10:3", kind: "look_for" }, { ref: "JHN:10:14", kind: "for_you" }],
+        },
       },
     },
   });
@@ -503,6 +509,7 @@ test("coming back after the reading begins a reflection, led by what they made b
   assert.ok(prompt.includes("- Marked: John 10:14"));
   assert.ok(prompt.includes('- Wrote beside John 10:14: "He knows me first."'));
   assert.ok(prompt.includes('- Asked you while reading: "What does lay down his life mean?"'));
+  assert.ok(prompt.includes("- Opened your notes beside John 10:3 (look for); John 10:14 (for you). Don't repeat a note back to them."));
   assert.ok(prompt.includes("Do not recite it back"));
   assert.ok(prompt.includes("Ask the hard question when it is the true one"));
   assert.ok(prompt.includes("Never build a sentence on a contrast"));

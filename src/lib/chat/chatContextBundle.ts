@@ -114,6 +114,8 @@ export const goalThreadSchema = z.object({
         notes: z.array(z.object({ ref: refKey, text: z.string().max(240) })).max(4),
         questions: z.array(z.string().max(300)).max(4),
         minutes: z.number().int().min(0).max(600).optional(),
+        /** The notes of Lumen's they opened in the reader: where and what kind, never the words. */
+        openedNotes: z.array(z.object({ ref: refKey, kind: z.enum(["look_for", "context", "for_you"]) })).max(9).optional(),
       }),
       /** The user's turns since the reflection began; absent on the turn that opens it. */
       turn: z.number().int().min(1).max(50).optional(),
@@ -376,6 +378,9 @@ const madeLines = (made: NonNullable<GoalThread["reflection"]>["made"] | undefin
   ...(made?.notes ?? []).map((n) => `- Wrote beside ${readableRef(n.ref)}: "${n.text.trim()}"`),
   ...(made?.questions ?? []).map((q) => `- Asked you while reading: "${q.trim()}"`),
   ...(made?.minutes ? [`- Spent about ${made.minutes} minutes with it.`] : []),
+  ...(made?.openedNotes?.length
+    ? [`- Opened your notes beside ${made.openedNotes.map((n) => `${readableRef(n.ref)} (${n.kind.replace("_", " ")})`).join("; ")}. Don't repeat a note back to them.`]
+    : []),
 ];
 
 /** The turn that begins a reflection after the goal's reading (plan section 17.5). */

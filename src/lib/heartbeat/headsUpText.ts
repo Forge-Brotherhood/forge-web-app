@@ -129,9 +129,14 @@ export function aboutProblem(about: string, brief: Brief): string | null {
   if (sensitiveFamilies(about).size) return "sensitive";
   const lower = about.toLowerCase();
   if (brief.goals.some((g) => lower.includes(g.title.toLowerCase()))) return "from_brief";
-  const shared = fourGrams(privateText(brief));
-  if ([...fourGrams(about)].some((g) => shared.has(g))) return "from_brief";
+  if (quotesBrief(about, brief)) return "from_brief";
   return null;
+}
+
+/** Whether a text repeats four words in a row of what the brief knows about the person. */
+export function quotesBrief(text: string, brief: Brief): boolean {
+  const shared = fourGrams(privateText(brief));
+  return [...fourGrams(text)].some((g) => shared.has(g));
 }
 
 // MARK: - The templates
