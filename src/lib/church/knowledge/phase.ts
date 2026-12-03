@@ -14,14 +14,16 @@ import { pageEnds, sectionJobs, sectionOf, writeSection, writeWho } from "./writ
 /**
  * One phase of a first read or a refresh (church-knowledge-phase1-plan.md §3, §5), apart from the
  * Workflow's steps: a workflow bundle keeps whatever a step file uses outside its steps, and this needs
- * Node. A refresh starts at "listings" instead of "map": it reads its layer's known pages again, takes
- * notes only of what changed, and rewrites only the sections that changed.
+ * Node. A refresh starts at "listings" instead of "map": it reads its layer's known pages again, then
+ * new directory entries, then with the reads left the known entries again, the longest unread first (a
+ * large directory is re-checked across refreshes). It takes notes only of what changed, and rewrites only
+ * the sections that changed.
  */
 
 const NOTES_PER_STEP = 48; // sources
 const WRITE_PARALLEL = 4;
 
-type Run = Pick<LoadedRun, "k" | "phase" | "queue" | "jobsDone" | "churchId" | "layer" | "touched">;
+type Run = Pick<LoadedRun, "k" | "phase" | "queue" | "jobsDone" | "churchId" | "layer" | "touched" | "startedAt">;
 
 /** Marks the sections these sources belong to as changed in this run. */
 function touch(run: Run, srcs: Source[]) {
@@ -29,6 +31,8 @@ function touch(run: Run, srcs: Source[]) {
 }
 
 const isFeed = (s: Source) => /^(Podcast|Calendar) feed: /.test(s.text);
+/** A refresh's layer's known pages, one source each, apart from listings and feeds. */
+const layerPages = ({ k, layer }: Run) => k.sources.filter((s) => s.part === 1 && s.role !== "directory" && layerOf(s) === layer && !isFeed(s));
 
 /** Runs the current phase until it is done or `until` (a time) has passed, always making some progress. */
 export async function runPhase(run: Run, until: number): Promise<Phase> {
@@ -51,10 +55,9 @@ export async function runPhase(run: Run, until: number): Promise<Phase> {
       await readFeeds(k);
       return "entries";
     case "listings": {
-      // A refresh: its directories' listings first, then every other page of the layer it knows, entries last.
+      // A refresh: its directories' listings first, then every other page of the layer it knows but entries.
       for (const d of k.directories.filter((x) => x.of === entriesOf)) touch(run, await rereadListing(k, d));
-      const pages = k.sources.filter((s) => s.part === 1 && s.role !== "directory" && layerOf(s) === layer && !isFeed(s));
-      run.queue = [...pages.filter((s) => !s.entryOf), ...pages.filter((s) => s.entryOf)].map((s) => ({ url: s.url, role: s.role }) as Chosen);
+      run.queue = layerPages(run).filter((s) => !s.entryOf).map((s) => ({ url: s.url, role: s.role }) as Chosen);
       return "reread";
     }
     case "reread":
@@ -69,7 +72,20 @@ export async function runPhase(run: Run, until: number): Promise<Phase> {
       await readEntries(k, until, entriesOf ?? undefined);
       const more = k.directories.some((d) => (!entriesOf || d.of === entriesOf) && d.queue.length) && k.deps.fetcher.requests < k.deps.budget.reads;
       if (more && Date.now() >= until) return "entries";
-      if (!layer) recordUnreadFeeds(k);
+      if (!layer) {
+        recordUnreadFeeds(k);
+        return "notes";
+      }
+      // The known entries again, the longest unread first; one read in this run is not read again.
+      const known = layerPages(run).filter((s) => s.entryOf && Date.parse(s.fetchedAt) < run.startedAt);
+      run.queue = known.sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt)).map((s) => ({ url: s.url, role: s.role }) as Chosen);
+      return "reentries";
+    }
+    case "reentries": {
+      const left = () => run.queue.length > 0 && k.deps.fetcher.requests < k.deps.budget.reads;
+      for (let first = true; left() && (first || Date.now() < until); first = false) touch(run, await rereadPage(k, run.queue.shift()!.url));
+      if (left()) return "reentries";
+      run.queue = [];
       return "notes";
     }
     case "notes": {

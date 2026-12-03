@@ -71,11 +71,13 @@ async function read(opts: RunOpts = {}) {
   let steps = 0;
   let k!: Knowledge;
   const touched: string[] = [];
+  await new Promise((r) => setTimeout(r, 2)); // a run starts after the last one's reads
+  const startedAt = Date.now();
   for (let phase: Phase = cursor.phase ?? "map"; phase !== stopAt; steps++) {
     assert.ok(steps < 200, "the run ends");
     k = knowledge(JSON.parse(JSON.stringify(sources)), reads);
     if (cursor.phase) applyCursor(k, cursor);
-    const run = { k, phase, queue: cursor.queue ?? [], jobsDone: cursor.jobsDone ?? 0, touched: cursor.touched ?? [], churchId: "c1", layer };
+    const run = { k, phase, queue: cursor.queue ?? [], jobsDone: cursor.jobsDone ?? 0, touched: cursor.touched ?? [], churchId: "c1", layer, startedAt };
     phase = await runPhase(run, until());
     cursor = JSON.parse(JSON.stringify(cursorOf(run, phase)));
     sources = k.sources;
@@ -165,6 +167,28 @@ test("a directory the budget stopped part-way carries on at the next refresh", a
   const r = await refreshAfter(first, "ways");
   assert.equal(r.sources.filter((s) => s.entryOf && s.role !== "directory").length, 4, "every entry read");
   assert.equal(r.cursor.directories[0].queue.length, 0);
+});
+
+test("a refresh reads new entries first, then the known ones the longest unread first", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  const known = first.sources.filter((s) => s.entryOf);
+  PAGES[`${SITE}groups/`] = page("groups", ["/groups/men/", "/groups/women/", "/groups/youth/", "/groups/seniors/", "/groups/kids/"]);
+  PAGES[`${SITE}groups/kids/`] = page("kids club", []);
+  // A refresh with all it needs but two reads: the new entry, and one known entry again.
+  const all = await refreshAfter(first, "ways", 1000);
+  const r1 = await refreshAfter(first, "ways", all.cursor.fetcher.requests - known.length + 1);
+  const fetched = (r: typeof r1) => new Map(r.sources.map((s) => [new URL(s.url).pathname, s.fetchedAt]));
+  const was = fetched(first);
+  const again1 = [...fetched(r1)].filter(([path, at]) => was.has(path) && at !== was.get(path) && path.startsWith("/groups/") && path !== "/groups/").map(([path]) => path);
+  assert.ok(r1.sources.some((s) => s.url.endsWith("/kids/")), "the new entry was read");
+  assert.equal(again1.length, 1, `one known entry read again (${again1})`);
+  assert.equal(again1[0], new URL(known[0].url).pathname, "the one read longest ago");
+  // The next refresh, with no new entry, has two reads for known ones: it carries on where the last stopped.
+  const r2 = await refreshAfter(r1, "ways", all.cursor.fetcher.requests - known.length + 1);
+  const was1 = fetched(r1);
+  const again2 = [...fetched(r2)].filter(([path, at]) => at !== was1.get(path) && path.startsWith("/groups/") && path !== "/groups/").map(([path]) => path);
+  assert.deepEqual(again2, known.slice(1, 3).map((s) => new URL(s.url).pathname), "then the next longest unread");
 });
 
 test("the most overdue layer is due: teaching daily (12 hours on Sunday and Monday), ways weekly, foundations monthly", () => {
