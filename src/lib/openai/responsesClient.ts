@@ -9,7 +9,8 @@ export type ResponsesTool = {
 
 export type ResponsesInputMessage = {
   role: "system" | "user" | "assistant" | "tool";
-  content: string;
+  /** Text, or text parts: a part can end a prompt cache breakpoint. */
+  content: string | { type: "input_text"; text: string; prompt_cache_breakpoint?: { mode: "explicit"; ttl?: "30m" | "12h" } }[];
 };
 
 export type ResponsesStreamResult = {
