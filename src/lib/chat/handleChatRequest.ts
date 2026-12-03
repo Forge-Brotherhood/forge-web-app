@@ -313,6 +313,8 @@ export async function handleChatRequest(args: {
       const markStage = (label: string) => stageMarks.push(`${label}@${Date.now() - requestStartTime}`);
       // True until the first text of each model round (the first round, and each round after a tool).
       let awaitingRoundText = true;
+      // The last character of the text this turn has said so far, including before a tool continuation.
+      let lastTurnChar = isContinuation ? earlierTurnText(args.input.history).trimEnd().slice(-1) : "";
 
       stage = "stream_start";
       markStage("stream_start");
@@ -502,12 +504,16 @@ export async function handleChatRequest(args: {
             write({ type: "block_pending", kind: label.kind, reference: label.reference });
           },
           onTextDelta: (delta) => {
+            let text = delta;
             if (awaitingRoundText && delta.trim()) {
               awaitingRoundText = false;
               markStage("text");
+              // A round's text goes on from what the turn already said; the app joins deltas as sent.
+              if (/\S/.test(lastTurnChar) && /^\S/.test(delta)) text = ` ${delta}`;
             }
             if (delta.trim()) answerTextStarted = true;
-            write({ type: "delta", text: delta });
+            if (text) lastTurnChar = text.slice(-1);
+            write({ type: "delta", text });
           },
           onToolCall: (call) => {
             markStage(call.name);
