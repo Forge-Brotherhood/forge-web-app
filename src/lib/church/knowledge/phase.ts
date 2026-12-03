@@ -9,26 +9,42 @@ import { SECTIONS } from "./prompts";
 import { discover, readChosen, readEntries, readFeeds, recordUnreadFeeds, rereadFeeds, rereadListing, rereadPage } from "./read";
 import type { LoadedRun, Phase } from "./state";
 import { loadCoverage, loadPages, removePages, saveChunks, saveCoverage, savePage } from "./store";
-import { pageEnds, sectionJobs, sectionOf, writeSection, writeWho } from "./write";
+import { pageEnds, sectionJobs, sectionOf, writeSection, writeWho, type Job } from "./write";
 
 /**
  * One phase of a first read or a refresh (church-knowledge-phase1-plan.md §3, §5), apart from the
  * Workflow's steps: a workflow bundle keeps whatever a step file uses outside its steps, and this needs
  * Node. A refresh starts at "listings" instead of "map": it reads its layer's known pages again, then
  * new directory entries, then with the reads left the known entries again, the longest unread first (a
- * large directory is re-checked across refreshes). It takes notes only of what changed, and rewrites only
- * the sections that changed.
+ * large directory is re-checked across refreshes). It takes notes only of what changed, and writes again
+ * only the pages whose own sources changed.
  */
 
 const NOTES_PER_STEP = 48; // sources
 const WRITE_PARALLEL = 4;
 
-type Run = Pick<LoadedRun, "k" | "phase" | "queue" | "jobsDone" | "churchId" | "layer" | "touched" | "startedAt">;
+type Run = Pick<LoadedRun, "k" | "phase" | "queue" | "jobsDone" | "churchId" | "layer" | "touched" | "changed" | "cited" | "startedAt">;
 
-/** Marks the sections these sources belong to as changed in this run. */
+/**
+ * Marks these sources (new, changed or gone) and their sections as changed in this run. A directory's
+ * listing is left out: its changes reach the pages as entries added or removed, so a changed listing
+ * does not write every page of the directory again.
+ */
 function touch(run: Run, srcs: Source[]) {
-  for (const s of srcs) for (const sec of SECTIONS) if (sec.roles.includes(sectionOf(s) ?? "") && !run.touched.includes(sec.key)) run.touched.push(sec.key);
+  for (const s of srcs) {
+    for (const sec of SECTIONS) if (sec.roles.includes(sectionOf(s) ?? "") && !run.touched.includes(sec.key)) run.touched.push(sec.key);
+    if (!isListing(run, s) && !run.changed.includes(s.ref)) run.changed.push(s.ref);
+  }
 }
+
+const isListing = ({ k }: Run, s: Source) => s.role === "directory" && k.directories.some((d) => d.read > 0 && (d.ref === s.ref || s.entryOf === d.ref));
+
+/** The saved pages a write job writes: its file, or for a job whose files the model names, its section's pages. */
+const savedOf = (run: Run, job: Job) => run.cited.filter((p) => (job.file ? `${p.file}.md` === job.file : p.section === job.key));
+/** Whether a job's page depends on this source: written from it now, or citing it as saved. */
+const dependsOn = (run: Run, job: Job, ref: string) => job.srcs.some((s) => s.ref === ref) || savedOf(run, job).some((p) => p.refs.includes(ref));
+/** A refresh writes a page again only when a source it depends on changed, or when it was never written. */
+const due = (run: Run, job: Job) => (!!job.file && !savedOf(run, job).length) || run.changed.some((ref) => dependsOn(run, job, ref));
 
 const isFeed = (s: Source) => /^(Podcast|Calendar) feed: /.test(s.text);
 /** A refresh's layer's known pages, one source each, apart from listings and feeds. */
@@ -97,13 +113,19 @@ export async function runPhase(run: Run, until: number): Promise<Phase> {
       return k.sources.some((s) => s.notes == null) ? "notes" : "write";
     }
     case "write": {
-      const jobs = sectionJobs(k).filter((job) => !layer || (LAYERS[layer].sections.includes(job.key) && run.touched.includes(job.key)));
+      const all = sectionJobs(k);
+      const jobs = all.filter((job) => !layer || (LAYERS[layer].sections.includes(job.key) && due(run, job)));
       for (let first = true; run.jobsDone < jobs.length && (first || Date.now() < until); first = false) {
         const batch = jobs.slice(run.jobsDone, run.jobsDone + WRITE_PARALLEL);
         await Promise.all(batch.map((job) => writeSection(k, job)));
         run.jobsDone += batch.length;
       }
-      return run.jobsDone < jobs.length ? "write" : "who";
+      if (run.jobsDone < jobs.length) return "write";
+      // A change whose page was not written (the budget stopped it, a write failed, or it is another
+      // layer's) waits for the next run; one no page depends on is dropped.
+      const written = (job: Job) => (job.file ? k.pages.has(job.file) : [...k.pages.values()].some((p) => p.section === job.key));
+      run.changed = run.changed.filter((ref) => all.some((job) => !written(job) && dependsOn(run, job, ref)));
+      return "who";
     }
     case "who":
       if (!layer) await writeWho(k);
@@ -130,9 +152,9 @@ export async function runPhase(run: Run, until: number): Promise<Phase> {
 }
 
 /**
- * The run's pages and their search chunks. A refresh's rewritten section replaces the section: a page
- * of it this run did not write again (a campus part, an "other" page) is removed, unless a write in it
- * failed.
+ * The run's pages and their search chunks. In a refresh, a section written again loses the pages no
+ * write job makes any more (a campus with no entries left; for a section whose files the model names,
+ * a page this run did not write again), unless a write in it failed.
  */
 async function savePages(run: Pick<LoadedRun, "k" | "churchId" | "layer">) {
   const { k } = run;
@@ -154,7 +176,10 @@ async function savePages(run: Pick<LoadedRun, "k" | "churchId" | "layer">) {
   const written = [...k.pages.values()];
   // A section a write failed in (or the budget stopped) keeps the pages it had.
   const whole = (section: string) => !k.stopped && !k.errors.some((e) => e.startsWith(`write ${section}:`));
+  const jobs = sectionJobs(k);
   for (const section of new Set(written.map((p) => p.section).filter(whole))) {
-    await removePages(run.churchId, section, written.filter((p) => p.section === section).map((p) => p.file.replace(/\.md$/, "")));
+    const own = jobs.filter((job) => job.key === section);
+    const keep = own.length && own.every((job) => job.file) ? own.map((job) => job.file!) : written.filter((p) => p.section === section).map((p) => p.file);
+    await removePages(run.churchId, section, keep.map((f) => f.replace(/\.md$/, "")));
   }
 }
