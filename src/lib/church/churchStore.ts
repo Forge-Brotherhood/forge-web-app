@@ -181,7 +181,7 @@ export async function saveRead(church: Church, read: ReadResult, now: Date): Pro
   return "active";
 }
 
-/** The church a chat request names, with its items (no `info`), marked wanted. No user is recorded. */
+/** The church a chat request names, with its items (no `info`) and its knowledge base if read, marked wanted. No user is recorded. */
 export const prismaChurchChatStore: ChurchChatStore = {
   load: async (churchId, now) => {
     const church = await prisma.church.findUnique({
@@ -197,11 +197,15 @@ export const prismaChurchChatStore: ChurchChatStore = {
           where: { kind: { not: "info" } },
           select: { id: true, kind: true, title: true, summary: true, startsAt: true, endsAt: true, allDay: true, yearAssumed: true, passages: true, tags: true, series: true, url: true, generic: true },
         },
+        knowledgeReadAt: true,
+        coverage: true,
+        knowledgePages: { where: { file: "who-they-are" }, select: { markdown: true } },
       },
     });
     if (!church) return null;
     await prisma.church.update({ where: { id: churchId }, data: { lastWantedAt: now } });
-    return church;
+    const { knowledgeReadAt, coverage, knowledgePages, ...rest } = church;
+    return { ...rest, knowledge: knowledgeReadAt ? { readAt: knowledgeReadAt, whoTheyAre: knowledgePages[0]?.markdown ?? null, coverage } : null };
   },
 };
 

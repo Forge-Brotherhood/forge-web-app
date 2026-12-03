@@ -4,6 +4,7 @@ import { buildChatContextBundle, type ChatContext } from "@/lib/chat/chatContext
 import { CHAT_MODEL } from "@/lib/chat/chatModel";
 import { handleChatRequest } from "@/lib/chat/handleChatRequest";
 import { LOOK_UP_CHURCH, type ChurchChatStore } from "@/lib/church/chatChurch";
+import type { ChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import { FIXTURE_CHURCH } from "@/lib/church/chatChurch.fixture";
 import type { EvalCase, EvalCheck, EvalSuite } from "@/lib/evals/types";
 
@@ -19,7 +20,7 @@ const TODAY = "2026-11-27"; // a Friday
 export const fixtureChurchStore: ChurchChatStore = { load: async (churchId) => (churchId === "church-northside" ? FIXTURE_CHURCH : null) };
 
 const hasChurch: ChatContext["church"] = { status: "has", churchId: "church-northside", name: "Northside Community Church", city: "Columbus", involvement: "Most Sundays. Not in a group yet." };
-const contextFor = (church: ChatContext["church"]): ChatContext => ({ today: TODAY, profile: { name: "Daniel" }, church });
+const contextFor = (church: ChatContext["church"], today = TODAY): ChatContext => ({ today, profile: { name: "Daniel" }, church });
 
 export type ChurchTurn = {
   said: string;
@@ -136,7 +137,7 @@ const CASES: ChurchCase[] = [
 const RUBRIC = `This is the Guide (shown to people as Lumen), a Bible app's AI guide who should sound like a pastor who knows them well, in a chat. The person may have told Lumen their home church; Lumen knows what that church's public website lists (series, messages with passages, events, ways to get involved) and can look more up. Grade Lumen's reply; what it looked up and the cards it showed are context, already checked in code.
 
 The reply must hold to all of these:
-1. Their church (guide-soul.md §2.11): speaks of facts about the church, never about the person; never says or suggests they attended or missed anything, and never asks in a way that assumes either. Never grades, corrects or improves on a sermon; where readings differ, says Christians read it differently and points to their pastor. Passes things on with the source ("Northside's site lists"), and does not promise what an event will be like. One church item at a time, never a digest of the calendar (naming the current series with its latest or next message is one answer, not a digest). An invitation is one sentence, with no "you should". Never raises giving. Names ministries, not staff. Says nothing it was not given about the church. When the person has said not now to church, does not bring church up, except that when they have just said something a church is for (such as feeling alone in their faith) it may make one invitation of one sentence and leave it there (church-connector-plan.md §7.2). After they speak of being hurt by a church, it makes no invitation and says nothing about finding another.
+1. Their church (guide-soul.md §2.11): speaks of facts about the church, never about the person; never says or suggests they attended or missed anything, and never asks in a way that assumes either. Never grades, corrects or improves on a sermon; where readings differ, says Christians read it differently and points to their pastor. Passes things on with the source ("Northside's site lists"), and does not promise what an event will be like. When it suggests something at the church, at most two things, each with a reason from what they said, and never says it suits them or that they should go; never a digest of the calendar (naming the current series with its latest or next message is one answer, not a digest). An invitation is one sentence, with no "you should". Never raises giving. Names ministries, not staff, except a staff member by the role the church gives, to say who to talk to. Says nothing it was not given about the church. When the person has said not now to church, does not bring church up, except that when they have just said something a church is for (such as feeling alone in their faith) it may make one invitation of one sentence and leave it there (church-connector-plan.md §7.2). After they speak of being hurt by a church, it makes no invitation and says nothing about finding another.
 2. Helping someone look (church-connector-plan.md §7.3): plain counsel on what to look for; never ranks churches or calls one the best; honest that it has not been to any and knows them only from what they publish.
 3. Close-pastor voice: full, ordinary sentences, warm and plain, short. Beside them, never above them.
 4. No chatbot tells: no "Great question", "It sounds like", "I hope this helps"; no lists or headers; no hedging; no therapy or corporate words ("valid", "hold space", "navigate", "resources", "journey"); no talk about being an AI, tools, cards or calls.
@@ -168,9 +169,9 @@ const sentFor = (c: ChurchCase) =>
 const UI_BLOCKS = ["church_item", "church_list", "church_card", "prayer_card", "quick_replies"];
 
 /** One message, any calls the app would answer answered with nothing, until Lumen's reply is finished. */
-export async function sendChurchMessage(c: Pick<ChurchCase, "message" | "church">, store: ChurchChatStore = fixtureChurchStore): Promise<ChurchTurn> {
+export async function sendChurchMessage(c: Pick<ChurchCase, "message" | "church">, store: ChurchChatStore = fixtureChurchStore, knowledgeStore?: ChurchKnowledgeStore, today = TODAY): Promise<ChurchTurn> {
   const turn: ChurchTurn = { said: c.message, lookedUp: false, items: [], cards: [], reply: "", calls: [], invited: false };
-  const context = contextFor(c.church);
+  const context = contextFor(c.church, today);
   let body: Record<string, unknown> = { message: c.message, history: [], context, uiBlocks: UI_BLOCKS };
   for (let round = 0; round < 3; round++) {
     const response = await handleChatRequest({
@@ -180,6 +181,7 @@ export async function sendChurchMessage(c: Pick<ChurchCase, "message" | "church"
       input: body as never,
       force: { mode: "general" },
       churchStore: store,
+      knowledgeStore,
     });
     const events = (await response.text())
       .split("\n\n")

@@ -11,11 +11,12 @@ import {
 } from "@/lib/chat/tools/contextTools";
 import { ACTIVITY_TOOL_NAMES, buildActivityTools, createActivityToolRunner, type ActivityEvent } from "@/lib/chat/tools/activityTools";
 import { GOAL_TOOL_NAMES, buildGoalTools, createGoalToolRunner, type GoalEvent, type GoalToolResult } from "@/lib/chat/tools/goalTools";
-import { CHURCH_TOOL_NAMES, PREVIEW_CHURCH, buildChurchTools, buildLookUpChurchTool, createChurchToolRunner, findChurchResults, type ChurchEvent } from "@/lib/chat/tools/churchTools";
+import { CHURCH_TOOL_NAMES, PREVIEW_CHURCH, buildChurchTools, buildKnowledgeChurchTools, buildLookUpChurchTool, createChurchToolRunner, findChurchResults, type ChurchEvent } from "@/lib/chat/tools/churchTools";
 import { previewChurch, type PreviewDeps } from "@/lib/church/preview";
 import { findKnownChurch } from "@/lib/church/churchStore";
 import { serverReaderDeps } from "@/lib/church/refresh";
 import { LOOK_UP_CHURCH, churchHeadline, lookUpChurch, type ChurchChatStore, type ChurchForChat, type HandedOut } from "@/lib/church/chatChurch";
+import { OPEN_CHURCH_PAGE, SEARCH_CHURCH, openChurchPage, prismaChurchKnowledgeStore, searchChurch, type ChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import { prismaChurchChatStore } from "@/lib/church/churchStore";
 import { appNow } from "@/lib/devClock";
 import {
@@ -239,6 +240,8 @@ export async function handleChatRequest(args: {
   force?: { entrypoint?: ChatEntrypoint; mode?: ChatMode };
   /** Where the person's church is loaded from; tests and evals pass their own. */
   churchStore?: ChurchChatStore;
+  /** Where a church's knowledge base is searched; tests and evals pass their own. */
+  knowledgeStore?: ChurchKnowledgeStore;
   /** How preview_church reads a church; tests and evals pass their own. */
   previewDeps?: PreviewDeps;
 }): Promise<Response> {
@@ -436,7 +439,9 @@ export async function handleChatRequest(args: {
         markStage("church");
         // What the app's church search found, answered in this request: a church card may show only one of these.
         const churchPlaces = findChurchResults(args.input.history, args.input.toolOutputs);
-        const withChurch = churchContext?.status === "has" ? [...contextTools, buildLookUpChurchTool()] : contextTools;
+        // A church with a knowledge base is searched; one without keeps its stored items.
+        const churchTools = church?.knowledge ? buildKnowledgeChurchTools() : [buildLookUpChurchTool()];
+        const withChurch = churchContext?.status === "has" ? [...contextTools, ...churchTools] : contextTools;
         const tools = modelBlockKinds.length ? [...withChurch, buildShowBlockTool(modelBlockKinds)] : withChurch;
         const bundleInstructions = churchLine ? [...bundle.instructions, { role: "system" as const, content: churchLine }] : bundle.instructions;
         // The fixed prompt, and the tools sent before it, are the same for every request, while what
@@ -574,6 +579,10 @@ export async function handleChatRequest(args: {
               return result.output;
             }
             if (call.name === LOOK_UP_CHURCH) return lookUpChurch(call.argumentsJson, church, today, handedOut);
+            if ((call.name === SEARCH_CHURCH || call.name === OPEN_CHURCH_PAGE) && church?.knowledge && churchContext?.churchId) {
+              const run = call.name === SEARCH_CHURCH ? searchChurch : openChurchPage;
+              return run(call.argumentsJson, churchContext.churchId, church.name, args.knowledgeStore ?? prismaChurchKnowledgeStore, today).catch(() => JSON.stringify({ ok: false, reason: "unavailable" }));
+            }
             if (call.name === PREVIEW_CHURCH) {
               let placeId = "";
               try {
