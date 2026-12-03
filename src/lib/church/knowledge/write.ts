@@ -11,6 +11,7 @@ import { completenessBrief, SECTIONS, STARTING, SUITS, UNCITED_RETRY, WHO_BRIEF,
 
 const PARALLEL = 4;
 const DIR_CALL_CHARS = 60_000; // a directory's notes above this are written per campus
+const DIR_CALL_ENTRIES = 60; // entries one write call can return in full; a campus with more is written in parts
 const MAX_MISSING = 60;
 const HARD = /lawsuit|scandal|sexual abuse|misconduct|allegation|indict|arrest|removed from|resign/i;
 
@@ -65,24 +66,42 @@ function directoryJobs(k: Knowledge, d: Directory, srcs: Source[]): Job[] {
   const key = d.of === "events" ? "whats-on" : "ways-to-belong";
   const base = `${prefix}-${listingName(d.url)}`;
   const entries = srcs.filter((s) => s.role !== "directory");
-  // Listing notes only matter for entries whose own page was not read.
+  // Listing notes only matter for entries whose own page was not read, in a directory written in one call.
   const listing = d.read >= d.found ? [] : srcs.filter((s) => s.role === "directory");
-  const listingRule = listing.length ? `Notes ${listing.map((s) => s.ref).join(", ")} are the directory's listing pages. For an entry that has its own page notes, use only those; use the listing notes only for entries without their own page.` : "";
+  const listingRule = (listed: Source[]) => (listed.length ? `Notes ${listed.map((s) => s.ref).join(", ")} are the directory's listing pages. For an entry that has its own page notes, use only those; use the listing notes only for entries without their own page.` : "");
   const what = d.of === "events" ? `one "### " entry per event, soonest first, each with its <!-- ends: YYYY-MM-DD --> comment` : `one "### " entry per thing to join, saying what it is, who it is for, when and where it meets and how to join, as far as the notes say`;
-  const brief = (file: string, scope: string) => `Write exactly one file, ${file}, covering ${scope} of the directory at ${d.url}: ${what}, grouped under "## " subheadings by campus (or by kind when there are no campuses). Each entry appears once. ${SUITS} ${listingRule}`;
-  const chars = [...entries, ...listing].reduce((n, s) => n + (s.notes ?? "").length, 0);
-  const campuses = campusNames(k);
-  if (chars <= DIR_CALL_CHARS || !campuses.length) return [{ key, srcs: [...entries, ...listing], brief: brief(`${base}.md`, "every entry"), file: `${base}.md` }];
+  const brief = (file: string, scope: string, listed: Source[] = []) => `Write exactly one file, ${file}, covering ${scope} of the directory at ${d.url}: ${what}, grouped under "## " subheadings by campus (or by kind when there are no campuses). Each entry appears once. ${SUITS} ${listingRule(listed)}`;
+  const notesChars = (list: Source[]) => list.reduce((n, s) => n + (s.notes ?? "").length, 0);
+  if (notesChars([...entries, ...listing]) <= DIR_CALL_CHARS && entries.length <= DIR_CALL_ENTRIES) return [{ key, srcs: [...entries, ...listing], brief: brief(`${base}.md`, "every entry", listing), file: `${base}.md` }];
+  // Campuses from the church's campus pages and from the campus each entry names ("Campus: Lake Forest").
+  const campuses = [...new Set([...campusNames(k), ...entries.map((s) => statedCampus(s.notes)).filter((c): c is string => !!c)])].sort((a, b) => b.length - a.length);
   const groups = new Map<string, Source[]>();
   for (const s of entries) {
-    const c = campusOf(s.notes ?? "", campuses) ?? "other";
+    const c = statedCampus(s.notes) ?? campusOf(s.notes ?? "", campuses) ?? "other";
     if (!groups.has(c)) groups.set(c, []);
     groups.get(c)!.push(s);
   }
-  return [...groups].map(([c, list]) => {
-    const file = `${base}-${c.replace(/ /g, "-")}.md`;
-    return { key, srcs: [...list, ...listing], brief: brief(file, c === "other" ? "the entries below that belong to no single campus (online and elsewhere)" : `only the entries at the ${c} campus`), file };
+  // A campus too large for one call is written in parts, each its own file. The listing is left out: it
+  // would go with every call, and the entries not read yet are written once they are.
+  return [...groups].flatMap(([c, list]) => {
+    const parts: Source[][] = [[]];
+    for (const s of list) {
+      const part = parts.at(-1)!;
+      if (part.length && (part.length >= DIR_CALL_ENTRIES || notesChars([...part, s]) > DIR_CALL_CHARS)) parts.push([s]);
+      else part.push(s);
+    }
+    return parts.map((part, i) => {
+      const file = `${base}-${c.replace(/ /g, "-")}${i ? `-${i + 1}` : ""}.md`;
+      const which = c === "other" ? "the entries below that belong to no single campus (online and elsewhere)" : `only the entries below, at the ${c} campus`;
+      return { key, srcs: part, brief: brief(file, parts.length > 1 ? `${which} (part ${i + 1} of ${parts.length})` : which), file };
+    });
   });
+}
+
+/** The campus an entry's notes name in a "Campus:" field, as campus names are compared ("sjc espanol community"). */
+function statedCampus(notes: string | null): string | null {
+  const name = notes?.match(/\bCampus:\s*([^.;\n]{2,60})/)?.[1];
+  return name ? normWords(name).trim() || null : null;
 }
 
 /** Campus names from the church's own campus pages (/locations/dalton/ -> "dalton"), longest first. */

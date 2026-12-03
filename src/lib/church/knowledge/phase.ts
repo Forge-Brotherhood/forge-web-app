@@ -43,8 +43,14 @@ const isListing = ({ k }: Run, s: Source) => s.role === "directory" && k.directo
 const savedOf = (run: Run, job: Job) => run.cited.filter((p) => (job.file ? `${p.file}.md` === job.file : p.section === job.key));
 /** Whether a job's page depends on this source: written from it now, or citing it as saved. */
 const dependsOn = (run: Run, job: Job, ref: string) => job.srcs.some((s) => s.ref === ref) || savedOf(run, job).some((p) => p.refs.includes(ref));
-/** A refresh writes a page again only when a source it depends on changed, or when it was never written. */
-const due = (run: Run, job: Job) => (!!job.file && !savedOf(run, job).length) || run.changed.some((ref) => dependsOn(run, job, ref));
+/** Whether a saved page cites a source this job no longer has, one written elsewhere now (a directory split again). */
+const moved = (run: Run, job: Job) => {
+  const own = new Set(job.srcs.map((s) => s.ref));
+  const noted = new Set(run.k.sources.filter((s) => s.notes).map((s) => s.ref));
+  return savedOf(run, job).some((p) => p.refs.some((ref) => noted.has(ref) && !own.has(ref)));
+};
+/** A refresh writes a page again only when a source it depends on changed or moved, or when it was never written. */
+const due = (run: Run, job: Job) => (!!job.file && !savedOf(run, job).length) || run.changed.some((ref) => dependsOn(run, job, ref)) || moved(run, job);
 
 const isFeed = (s: Source) => /^(Podcast|Calendar) feed: /.test(s.text);
 /** A refresh's layer's known pages, one source each, apart from listings and feeds. */
