@@ -1,4 +1,5 @@
 import { parseReadingRef } from "@/lib/bible/refKey";
+import { coverageText, OPEN_CHURCH_PAGE, SEARCH_CHURCH, whoTheyAreText, type ChurchKnowledge } from "@/lib/church/chatKnowledge";
 
 /**
  * The person's church in a chat (church-connector-plan.md §15): the short headline the model is given,
@@ -33,6 +34,8 @@ export type ChurchForChat = {
   about: unknown;
   /** Its stored items, `info` left out. */
   items: ChurchItemRow[];
+  /** Its knowledge base, once a first read has finished (church-knowledge-phase2-plan.md). */
+  knowledge?: ChurchKnowledge | null;
 };
 
 /** Loads the church a request names, and marks it wanted (no user is recorded). */
@@ -87,15 +90,22 @@ export function churchHeadline(ctx: ChurchContext | undefined, church: ChurchFor
     const invited = ctx.invitedAt ? ` The last invitation toward a church was on ${ctx.invitedAt.slice(0, 10)}.` : "";
     return `<home_church>They have no home church they want to talk about now. Do not bring up church yourself; an invitation only under the invitation rules.${invited}</home_church>`;
   }
-  const name = (isReadable(church) ? church.name : ctx.name) ?? "their church";
-  const city = (isReadable(church) ? church.city : ctx.city) ?? "";
+  const knowledge = church?.knowledge ?? null;
+  const known = isReadable(church) || knowledge ? church : null;
+  const name = (known ? known.name : ctx.name) ?? "their church";
+  const city = (known ? known.city : ctx.city) ?? "";
   const lines = [`Their home church: ${name}${city ? `, ${city}` : ""}.`];
   if (ctx.involvement) lines.push(`In their words: "${ctx.involvement}".`);
-  if (!isReadable(church)) {
+  if (!known) {
     lines.push("Lumen cannot read its website, so it knows only what they say.");
     return `<home_church>\n${lines.join("\n")}\n</home_church>`;
   }
-  handedOut.church = { name: church.name, host: church.host };
+  handedOut.church = { name: known.name, host: known.host };
+  if (knowledge) lines.push(...knowledgeLines(known.name, knowledge));
+  if (!isReadable(church)) {
+    lines.push(knowledgeToolsLine(known.name));
+    return `<home_church>\n${lines.join("\n")}\n</home_church>`;
+  }
   const about = (church.about ?? {}) as { currentSeries?: { title?: string } | null; latestMessage?: { id?: string; stale?: boolean } | null };
   const byId = new Map(church.items.map((it) => [it.id, it]));
   const hand = (it: ChurchItemRow) => handedOut.items.set(it.id, it);
@@ -119,9 +129,25 @@ export function churchHeadline(ctx: ChurchContext | undefined, church: ChurchFor
     facts.push(`Next message: ${describe(next)}.`);
   }
   lines.push(`From its public website, read ${church.lastReadAt!.toISOString().slice(0, 10)}. ${facts.join(" ") || "No series or message found."}`);
-  lines.push(`For anything more, call look_up_church. When you pass any of this on, say where it came from ("${church.name}'s site lists…"). If they ask about a sermon, help with the passage, say plainly where Christians read it differently, and point them back to their pastor.`);
+  lines.push(
+    knowledge
+      ? knowledgeToolsLine(church.name)
+      : `For anything more, call look_up_church. When you pass any of this on, say where it came from ("${church.name}'s site lists…"). If they ask about a sermon, help with the passage, say plainly where Christians read it differently, and point them back to their pastor.`
+  );
   return `<home_church>\n${lines.join("\n")}\n</home_church>`;
 }
+
+/** Who the church is, in its own words, and what of its site Lumen has not read yet. */
+function knowledgeLines(name: string, knowledge: ChurchKnowledge): string[] {
+  const lines = [`Lumen keeps pages about ${name} from its public website, last read ${knowledge.readAt.toISOString().slice(0, 10)}.`];
+  if (knowledge.whoTheyAre) lines.push(`Who they are, from those pages:\n${whoTheyAreText(knowledge.whoTheyAre)}`);
+  const unread = coverageText(knowledge.coverage);
+  if (unread) lines.push(`Not read yet: ${unread}`);
+  return lines;
+}
+
+const knowledgeToolsLine = (name: string) =>
+  `For anything more about ${name} (groups, beliefs, events, next steps, who to talk to), call ${SEARCH_CHURCH}; ${OPEN_CHURCH_PAGE} reads a whole page. When you pass any of this on, say where it came from ("${name}'s site lists…"). If they ask about a sermon, help with the passage, say plainly where Christians read it differently, and point them back to their pastor.`;
 
 /** Plural and singular alike: "families" finds "family", "groups" finds "group". */
 const stem = (w: string) => w.toLowerCase().replace(/ies$/, "y").replace(/(?<=[a-z]{3})e?s$/, "");

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { looksInstructional, looksSensitive, type ContextToolCall } from "@/lib/chat/tools/contextTools";
 import { LOOK_UP_CHURCH } from "@/lib/church/chatChurch";
+import { OPEN_CHURCH_PAGE, SEARCH_CHURCH } from "@/lib/church/chatKnowledge";
 import { normalizeWebsite } from "@/lib/church/requests";
 import type { ResponsesTool } from "@/lib/openai/responsesClient";
 
@@ -134,6 +135,33 @@ export const buildLookUpChurchTool = (): ResponsesTool => ({
     },
   },
 });
+
+/** Offered instead of look_up_church when the home church has a knowledge base (church-knowledge-phase2-plan.md §2). */
+export const buildKnowledgeChurchTools = (): ResponsesTool[] => [
+  {
+    type: "function",
+    name: SEARCH_CHURCH,
+    description:
+      "Search the pages Lumen keeps about the user's home church, from its public website: groups, classes, serving teams, care and recovery, beliefs, gatherings, events, next steps, staff roles. Answers with the closest sections of those pages, each with its [sN] citations, and the source page of each citation. Write the query from what they asked and what you know of them, e.g. \"men's group, weeknights, Lake Forest campus, active\".",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["query"],
+      properties: { query: { type: "string", maxLength: 300, description: "What to find, in a few words." } },
+    },
+  },
+  {
+    type: "function",
+    name: OPEN_CHURCH_PAGE,
+    description: "Read one whole page Lumen keeps about the user's home church, e.g. \"next-steps\" or \"what-they-believe\", when a search section is not enough. Answers with the page and the names of the other pages.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["file"],
+      properties: { file: { type: "string", maxLength: 120, description: "The page's name, as search_church gave it." } },
+    },
+  },
+];
 
 /** Reads a church someone is thinking of visiting, once, without keeping anything (§18.4). */
 export const PREVIEW_CHURCH = "preview_church";

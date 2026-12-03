@@ -7,6 +7,7 @@ import { after, test } from "node:test";
 import { NextRequest } from "next/server";
 
 import type { ChurchChatStore } from "@/lib/church/chatChurch";
+import type { ChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import { FIXTURE_CHURCH } from "@/lib/church/chatChurch.fixture";
 import { getKVClient } from "@/lib/kv";
 import { handleChatRequest, type HandleChatInput } from "./handleChatRequest";
@@ -37,8 +38,27 @@ const loads: string[] = [];
 const store: ChurchChatStore = {
   load: async (id) => {
     loads.push(id);
-    return id === "church-northside" ? FIXTURE_CHURCH : null;
+    return id === "church-northside" ? FIXTURE_CHURCH : id === "church-knows" ? KNOWS : null;
   },
+};
+
+// The same church once it has a knowledge base: who they are, a directory part read, and its pages.
+const KNOWS = {
+  ...FIXTURE_CHURCH,
+  knowledge: {
+    readAt: new Date("2026-12-02T12:00:00Z"),
+    whoTheyAre: "# Who they are\n\nNorthside is one church meeting in Columbus [s1].",
+    coverage: { directories: [{ url: "https://northside.example/groups/", of: "ways", found: 40, read: 12 }] },
+  },
+};
+const searches: string[] = [];
+const knowledgeStore: ChurchKnowledgeStore = {
+  nearest: async (_id, query) => {
+    searches.push(query);
+    return [{ file: "ways-groups", text: "Groups > Men's breakfast\n\nSaturdays at 7am in the cafe [s4]." }];
+  },
+  pages: async () => [{ file: "ways-groups", markdown: "# Groups\n\n### Men's breakfast\nSaturdays at 7am in the cafe [s4]." }],
+  sourceUrls: async (_id, refs) => refs.map((ref) => ({ ref, url: "https://northside.example/groups/mens-breakfast" })),
 };
 
 const chat = async (input: Partial<HandleChatInput>) => {
@@ -49,6 +69,7 @@ const chat = async (input: Partial<HandleChatInput>) => {
     input: { history: [], uiBlocks: ["church_card", "church_item", "quick_replies"], ...input },
     force: { mode: "general" },
     churchStore: store,
+    knowledgeStore,
   });
   const events = (await response.text())
     .split("\n\n")
@@ -177,6 +198,30 @@ test("their church: the headline is in the system context, look_up_church answer
   assert.equal(block.title, "Young Families Group");
   assert.equal(block.kindLabel, "Get involved");
   assert.equal(block.source, "northside.example");
+});
+
+test("a church with a knowledge base: who they are and what is unread are in the headline, and search_church replaces look_up_church", async () => {
+  searches.length = 0;
+  const search = call("call_search", "search_church", { query: "men's group, weekends" });
+  const bodies = mockModel([
+    { output: [search] },
+    { text: "Northside's site lists a men's breakfast on Saturdays.", output: [message("Northside's site lists a men's breakfast on Saturdays.")] },
+  ]);
+  await chat({ message: "Is there a men's group at my church?", context: { today: "2026-12-03", church: { ...northside, churchId: "church-knows" } } });
+
+  const system = bodies[0].input.filter((i) => i.role === "system").map((i) => i.content as string).join("\n");
+  assert.match(system, /Who they are, from those pages:\n# Who they are\n\nNorthside is one church meeting in Columbus\./);
+  assert.match(system, /Not read yet: Of the 40 groups and ways to get involved listed at \/groups\/, 12 have been read so far/);
+  assert.match(system, /call search_church/);
+  assert.match(system, /Current series: "Romans: The Gospel of God"/, "the items' series and messages stay");
+  const names = bodies[0].tools.map((t) => t.name);
+  assert.ok(names.includes("search_church") && names.includes("open_church_page") && !names.includes("look_up_church"));
+
+  assert.deepEqual(searches, ["men's group, weekends"]);
+  const answer = JSON.parse(bodies[1].input.find((i) => i.type === "function_call_output" && i.call_id === "call_search")!.output);
+  assert.equal(answer.ok, true);
+  assert.equal(answer.sections[0].page, "ways-groups");
+  assert.equal(answer.sources.s4, "https://northside.example/groups/mens-breakfast");
 });
 
 test("their church: an item the model was not handed in this request is refused", async () => {
