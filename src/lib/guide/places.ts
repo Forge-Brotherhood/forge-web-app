@@ -126,13 +126,18 @@ export async function getChapterPlaces(
   verses?: { start: number; end: number }
 ): Promise<PassagePlaces> {
   const verseFilter = verses ? { verse: { gte: verses.start, lte: verses.end } } : {};
-  const refs = await prisma.biblePlaceRef.findMany({
-    where: { bookId, chapter, ...verseFilter },
-    select: {
-      verse: true,
-      place: { select: placeSelect },
-    },
-  });
+  // Read together: neither needs the other.
+  const [refs, routes] = await Promise.all([
+    prisma.biblePlaceRef.findMany({
+      where: { bookId, chapter, ...verseFilter },
+      select: {
+        verse: true,
+        place: { select: placeSelect },
+      },
+    }),
+    // Before the routes migration is applied the table is missing; places must still work.
+    routeSource.listRoutes().catch(() => []),
+  ]);
 
   const byPlace = new Map<string, { place: PlaceRow; verses: number[] }>();
   for (const r of refs) {
@@ -144,8 +149,6 @@ export async function getChapterPlaces(
     .sort((a, b) => b.verses.length - a.verses.length || b.place.confidence - a.place.confidence)
     .map((e) => toMapPlace(e.place, e.verses.sort((x, y) => x - y)));
 
-  // Before the routes migration is applied the table is missing; places must still work.
-  const routes = await routeSource.listRoutes().catch(() => []);
   const bookName = getBookDisplayNameFromCode(bookId) ?? bookId;
   return { bookId, chapter, chapterReference: `${bookName} ${chapter}`, places, routes };
 }

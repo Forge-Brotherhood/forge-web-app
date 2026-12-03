@@ -1,4 +1,4 @@
-import { CHAT_MODEL } from "@/lib/chat/chatModel";
+import { CHAT_MODEL, takesCacheBreakpoints } from "@/lib/chat/chatModel";
 import { recordModelUsage } from "@/lib/modelUsage";
 import { chatGate } from "@/lib/subscription/gate";
 import { z } from "zod";
@@ -24,7 +24,7 @@ import {
   createNotificationToolRunner,
   type NotificationSettingsEvent,
 } from "@/lib/chat/tools/notificationTools";
-import type { ContextToolCall } from "@/lib/openai/responsesClient";
+import type { ContextToolCall, ResponsesInputMessage } from "@/lib/openai/responsesClient";
 import { addTableVerseActions, extractUiActionsDeterministic, type AIAction } from "@/lib/openai/structuredActions";
 import {
   GOAL_THREAD_REFLECT_MESSAGE,
@@ -372,6 +372,13 @@ export async function handleChatRequest(args: {
               );
         // Honored only when it is a card the model may show in this reply.
         const requestedKind = modelBlockKinds.find((k) => k === args.input.requestedBlock);
+        // Their church, when they have one: loaded by the id the app sent, never stored against them.
+        // Read while the passage's places are, rather than after them.
+        const churchContext = args.input.context?.church;
+        const churchLoad: Promise<ChurchForChat | null> =
+          churchContext?.status === "has" && churchContext.churchId
+            ? (args.churchStore ?? prismaChurchChatStore).load(churchContext.churchId, appNow()).catch(() => null)
+            : Promise.resolve(null);
         // Also gives the open chapter, for the "You're reading" marks on timelines and family trees.
         const passagePlaces =
           blockKinds.some((k) => k === "map_card" || k === "timeline" || k === "family_tree") && entrypoint === "bible_reader"
@@ -420,14 +427,9 @@ export async function handleChatRequest(args: {
           goalIds,
           today: args.input.context?.today ?? new Date().toISOString().slice(0, 10),
         });
-        // Their church, when they have one: loaded by the id the app sent, never stored against them.
-        const churchContext = args.input.context?.church;
         const runChurchTool = createChurchToolRunner({ church: churchContext, now: appNow() });
         const today = args.input.context?.today ?? new Date().toISOString().slice(0, 10);
-        const church: ChurchForChat | null =
-          churchContext?.status === "has" && churchContext.churchId
-            ? await (args.churchStore ?? prismaChurchChatStore).load(churchContext.churchId, appNow()).catch(() => null)
-            : null;
+        const church = await churchLoad;
         // The church items the model is given in this request; a card may name only these.
         const handedOut: HandedOut = { church: { name: "", host: null }, items: new Map() };
         const churchLine = churchHeadline(churchContext, church, today, handedOut);
@@ -437,15 +439,27 @@ export async function handleChatRequest(args: {
         const withChurch = churchContext?.status === "has" ? [...contextTools, buildLookUpChurchTool()] : contextTools;
         const tools = modelBlockKinds.length ? [...withChurch, buildShowBlockTool(modelBlockKinds)] : withChurch;
         const bundleInstructions = churchLine ? [...bundle.instructions, { role: "system" as const, content: churchLine }] : bundle.instructions;
+        // The fixed prompt, and the tools sent before it, are the same for every request, while what
+        // follows changes. Ending a cache breakpoint there lets OpenAI read them from its cache rather
+        // than write them again each time. Only this shared part is kept 12 hours; the conversation
+        // keeps the default 30 minutes.
+        const [fixedPrompt, ...requestInstructions] = bundleInstructions;
+        const sharedPrompt: ResponsesInputMessage =
+          takesCacheBreakpoints(CHAT_MODEL) && typeof fixedPrompt.content === "string"
+            ? {
+                role: "system",
+                content: [{ type: "input_text", text: fixedPrompt.content, prompt_cache_breakpoint: { mode: "explicit", ttl: "12h" } }],
+              }
+            : fixedPrompt;
         const instructions = modelBlockKinds.length
           ? [
-              bundleInstructions[0],
+              sharedPrompt,
               { role: "system" as const, content: buildUiBlocksSystemPrompt(modelBlockKinds, passagePlaces) },
-              ...bundleInstructions.slice(1),
+              ...requestInstructions,
               // Last, so it outweighs what the conversation so far has shown.
               ...(requestedKind ? [{ role: "system" as const, content: requestedCardRule(requestedKind) }] : []),
             ]
-          : bundleInstructions;
+          : [sharedPrompt, ...requestInstructions];
 
         stage = "run_main_response";
         const { finalText, responseId, items, pendingToolCalls, usage } = await runMainChatResponse({
