@@ -223,6 +223,16 @@ test("a changed page writes again only the page written from it", async () => {
   assert.deepEqual([...gone.k.pages.keys()], ["ways-groups.md"], "an entry gone: the page that cited it");
 });
 
+test("a page citing a source that is now written on another page is written again", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  const beliefs = first.sources.find((s) => s.url.endsWith("/beliefs/"))!;
+  // As if a directory had been split again: the groups page cites a source it is no longer written from.
+  const saved = first.saved.map((p) => (p.file === "ways-groups" ? { ...p, refs: [...p.refs, beliefs.ref] } : p));
+  const r = await refreshAfter({ ...first, saved }, "ways");
+  assert.deepEqual([...r.k.pages.keys()], ["ways-groups.md"]);
+});
+
 test("a page the budget did not write is written at the next refresh, whatever layer comes between", async () => {
   PAGES = { ...SITE_PAGES };
   const first = await read();
