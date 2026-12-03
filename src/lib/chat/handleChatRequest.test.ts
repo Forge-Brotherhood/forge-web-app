@@ -126,6 +126,27 @@ test("the app's tool outputs continue the reply", async () => {
   assert.equal(done.pendingToolCalls, undefined);
   assert.deepEqual(done.items.at(-1), message("You wrote about pruning."));
   assert.ok(events.some((e) => e.type === "actions"));
+  assert.deepEqual(events.filter((e) => e.type === "delta").map((e) => e.text), [" You wrote about pruning."], "kept apart from the text before the lookup");
+});
+
+test("a round's text after a tool is kept apart from the text before it, and nothing else is changed", async () => {
+  const save = call("call_save", "save_memory_candidate", {
+    text: "User wants to pray each morning.",
+    category: "goal",
+    confidence: "explicit",
+    source: "user_message",
+  });
+  mockModel([
+    { text: "Noted.", output: [message("Noted."), save] },
+    { text: "Sign up at [the group page](https://saddleback.com/g?id=1).", output: [message("Sign up at [the group page](https://saddleback.com/g?id=1).")] },
+  ]);
+
+  const { events } = await chat({ message: "I want to pray each morning. Is there a group?" });
+
+  assert.deepEqual(events.filter((e) => e.type === "delta").map((e) => e.text), [
+    "Noted.",
+    " Sign up at [the group page](https://saddleback.com/g?id=1).",
+  ]);
 });
 
 test("the reader greeting does not look up the user's own data", async () => {
