@@ -230,26 +230,28 @@ export function addSource(k: Knowledge, s: { url: string; kind: "church" | "outs
 
 /**
  * A page read again (a refresh): each part whose text changed keeps its ref and loses its notes, a new
- * part is added, a part the page no longer has is removed. Returns whether anything changed.
+ * part is added, a part the page no longer has is removed. Every part is marked as read now, changed or
+ * not, so entries are read again oldest first. Returns whether anything changed.
  */
 export function replaceSource(k: Knowledge, url: string, text: string): boolean {
   const old = k.sources.filter((s) => s.url === url).sort((a, b) => a.part - b.part);
   if (!old.length) return false;
   const parts = splitParts(k, url, text);
+  const now = new Date().toISOString();
   let changed = false;
   parts.forEach((part, i) => {
     const s = old[i];
     if (!s) {
       const { ref: _ref, part: _part, ...rest } = old[0];
-      const src: Source = { ...rest, ref: nextRef(k), part: i + 1, fetchedAt: new Date().toISOString(), textHash: hashText(part), text: part, notes: null };
+      const src: Source = { ...rest, ref: nextRef(k), part: i + 1, fetchedAt: now, textHash: hashText(part), text: part, notes: null };
       k.sources.push(src);
       k.index.set(src.ref, indexSource(part));
       changed = true;
     } else if (s.textHash !== hashText(part)) {
-      Object.assign(s, { text: part, textHash: hashText(part), fetchedAt: new Date().toISOString(), notes: null });
+      Object.assign(s, { text: part, textHash: hashText(part), fetchedAt: now, notes: null });
       k.index.set(s.ref, indexSource(part));
       changed = true;
-    }
+    } else s.fetchedAt = now;
   });
   if (old.length > parts.length) {
     removeSources(k, (s) => s.url === url && s.part > parts.length);

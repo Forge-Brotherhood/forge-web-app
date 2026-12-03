@@ -17,7 +17,7 @@ import { sameSite } from "./site";
  * is retried starts again from the same state.
  */
 
-export type Phase = "map" | "read" | "discover" | "read2" | "feeds" | "listings" | "reread" | "refeeds" | "entries" | "notes" | "write" | "who" | "index" | "finish" | "done";
+export type Phase = "map" | "read" | "discover" | "read2" | "feeds" | "listings" | "reread" | "refeeds" | "entries" | "reentries" | "notes" | "write" | "who" | "index" | "finish" | "done";
 
 export type Cursor = {
   phase: Phase;
@@ -60,8 +60,10 @@ export type LoadedRun = {
   queue: Chosen[];
   jobsDone: number;
   touched: string[];
-  /** Database ids of the sources saved before this step, by ref, and their text and notes then. */
-  saved: Map<string, { id: string; textHash: string; notes: string | null }>;
+  /** When the run started: entries read since are not read again in it. */
+  startedAt: number;
+  /** Database ids of the sources saved before this step, by ref, and their text, notes and read time then. */
+  saved: Map<string, { id: string; textHash: string; notes: string | null; fetchedAt: string }>;
 };
 
 export async function loadRun(runId: string, render?: RenderPage): Promise<LoadedRun> {
@@ -99,7 +101,8 @@ export async function loadRun(runId: string, render?: RenderPage): Promise<Loade
     queue: c.queue ?? [],
     jobsDone: c.jobsDone ?? 0,
     touched: c.touched ?? [],
-    saved: new Map(rows.map((r) => [r.ref, { id: r.id, textHash: r.textHash, notes: r.notes }])),
+    startedAt: run.startedAt.getTime(),
+    saved: new Map(rows.map((r) => [r.ref, { id: r.id, textHash: r.textHash, notes: r.notes, fetchedAt: r.fetchedAt.toISOString() }])),
   };
 }
 
@@ -131,6 +134,11 @@ export async function saveRun(run: LoadedRun, next: Phase) {
     const row = run.saved.get(s.ref);
     return row && (s.notes !== row.notes || s.textHash !== row.textHash);
   });
+  // Read again and unchanged: only the time it was read moves.
+  const reread = k.sources.filter((s) => {
+    const row = run.saved.get(s.ref);
+    return row && !changed.includes(s) && s.fetchedAt !== row.fetchedAt;
+  });
   const cursor = cursorOf(run, next);
   await prisma.$transaction(
     async (tx) => {
@@ -160,6 +168,7 @@ export async function saveRun(run: LoadedRun, next: Phase) {
           data: { text: s.text, textHash: s.textHash, fetchedAt: new Date(s.fetchedAt), notes: s.notes, notesHash: s.notes == null ? null : s.textHash },
         });
       }
+      if (reread.length) await tx.churchSource.updateMany({ where: { id: { in: reread.map((s) => run.saved.get(s.ref)!.id) } }, data: { fetchedAt: new Date() } });
       await tx.churchKnowledgeRun.update({
         where: { id: run.runId },
         data: {
