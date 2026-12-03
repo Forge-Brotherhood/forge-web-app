@@ -13,7 +13,7 @@ import { runPhase } from "./phase";
 
 const SITE = "https://test.church/";
 const words = (topic: string) => Array.from({ length: 12 }, (_, i) => `${topic} line ${i + 1} tells visitors about ${topic} at Test Church in plain words.`).join("\n");
-const page = (topic: string, links: string[]) => `<html><body><nav><a href="/about/">About</a> <a href="/beliefs/">Beliefs</a> <a href="/groups/">Groups</a></nav><main>${words(topic)
+const page = (topic: string, links: string[]) => `<html><body><nav><a href="/about/">About</a> <a href="/beliefs/">Beliefs</a> <a href="/groups/">Groups</a> <a href="/serve/">Serve</a></nav><main>${words(topic)
   .split("\n")
   .map((l) => `<p>${l}</p>`)
   .join("")}${links.map((l) => `<a href="${l}">${l}</a>`).join(" ")}</main></body></html>`;
@@ -27,9 +27,10 @@ const SITE_PAGES: Record<string, string> = {
   [`${SITE}groups/women/`]: page("women's bible study", []),
   [`${SITE}groups/youth/`]: page("youth night", []),
   [`${SITE}groups/seniors/`]: page("seniors lunch", []),
+  [`${SITE}serve/`]: page("serving teams", []),
 };
 let PAGES: Record<string, string> = { ...SITE_PAGES };
-const ROLES: Record<string, string> = { about: "about", staff: "about", beliefs: "beliefs", groups: "directory" };
+const ROLES: Record<string, string> = { about: "about", staff: "about", beliefs: "beliefs", groups: "directory", serve: "ways" };
 const calls = { notes: 0, write: 0 };
 
 const model: KnowledgeModel = async (call) => {
@@ -52,20 +53,21 @@ const model: KnowledgeModel = async (call) => {
   return { json: { pages: [{ file, markdown: `# ${file}\n\n${entries.join("\n\n")}` }] }, usage };
 };
 
-function knowledge(sources: Source[], reads: number): Knowledge {
+function knowledge(sources: Source[], reads: number, cents: number): Knowledge {
   const fetch: FetchLike = async (url) => {
     if (new URL(url).pathname === "/robots.txt") return new Response("", { status: 404 });
     const body = PAGES[url];
     return body == null ? new Response("not found", { status: 404 }) : new Response(body, { status: 200, headers: { "content-type": "text/html" } });
   };
-  return newKnowledge({ name: "Test Church", website: SITE }, "2026-11-30", { fetcher: new Fetcher({ fetch, maxRequests: 1000, hostGapMs: 0 }), model, budget: { reads, cents: 150 }, sleep: async () => undefined }, sources);
+  return newKnowledge({ name: "Test Church", website: SITE }, "2026-11-30", { fetcher: new Fetcher({ fetch, maxRequests: 1000, hostGapMs: 0 }), model, budget: { reads, cents }, sleep: async () => undefined }, sources);
 }
 
-type RunOpts = { until?: () => number; sources?: Source[]; cursor?: any; layer?: Layer | null; stopAt?: Phase; reads?: number };
+type Cited = Array<{ file: string; section: string; refs: string[] }>;
+type RunOpts = { until?: () => number; sources?: Source[]; cursor?: any; cited?: Cited; layer?: Layer | null; stopAt?: Phase; reads?: number; cents?: number };
 
 /** A first read (or, given a layer and the last run's sources and cursor, a refresh) carried step by step until `stopAt`. */
 async function read(opts: RunOpts = {}) {
-  const { until = () => Infinity, layer = null, stopAt = "index", reads = 250 } = opts;
+  const { until = () => Infinity, layer = null, stopAt = "index", reads = 250, cents = 150, cited = [] } = opts;
   let sources: Source[] = opts.sources ?? [];
   let cursor: any = JSON.parse(JSON.stringify(opts.cursor ?? {})); // as the database keeps it
   let steps = 0;
@@ -75,19 +77,22 @@ async function read(opts: RunOpts = {}) {
   const startedAt = Date.now();
   for (let phase: Phase = cursor.phase ?? "map"; phase !== stopAt; steps++) {
     assert.ok(steps < 200, "the run ends");
-    k = knowledge(JSON.parse(JSON.stringify(sources)), reads);
+    k = knowledge(JSON.parse(JSON.stringify(sources)), reads, cents);
     if (cursor.phase) applyCursor(k, cursor);
-    const run = { k, phase, queue: cursor.queue ?? [], jobsDone: cursor.jobsDone ?? 0, touched: cursor.touched ?? [], churchId: "c1", layer, startedAt };
+    const run = { k, phase, queue: cursor.queue ?? [], jobsDone: cursor.jobsDone ?? 0, touched: cursor.touched ?? [], changed: cursor.changed ?? [], cited, churchId: "c1", layer, startedAt };
     phase = await runPhase(run, until());
     cursor = JSON.parse(JSON.stringify(cursorOf(run, phase)));
     sources = k.sources;
     touched.splice(0, touched.length, ...run.touched);
   }
-  return { sources, cursor, steps, k, touched };
+  // The pages saved after the run, as savePages leaves them (without removals).
+  const written: Cited = cursor.pages.map((p: any) => ({ file: p.file.replace(/\.md$/, ""), section: p.section, refs: [...new Set([...p.markdown.matchAll(/\[(s\d+)\]/gi)].map((m: RegExpMatchArray) => m[1].toLowerCase()))] }));
+  const saved = [...cited.filter((p) => !written.some((w) => w.file === p.file)), ...written];
+  return { sources, cursor, steps, k, touched, saved };
 }
 
 /** A refresh of `layer` after `last`, as the cron would open it, stopping before who-they-are (which reads the database). */
-const refreshAfter = (last: Awaited<ReturnType<typeof read>>, layer: Layer, reads = 250) => read({ sources: last.sources, cursor: refreshCursor(last.cursor), layer, stopAt: "who", reads });
+const refreshAfter = (last: Awaited<ReturnType<typeof read>>, layer: Layer, reads = 250, cents = 150) => read({ sources: last.sources, cursor: refreshCursor(last.cursor), cited: last.saved, layer, stopAt: "who", reads, cents });
 
 test("a read carried across steps ends where a read in one go does", async () => {
   const oneGo = await read();
@@ -189,6 +194,51 @@ test("a refresh reads new entries first, then the known ones the longest unread 
   const was1 = fetched(r1);
   const again2 = [...fetched(r2)].filter(([path, at]) => at !== was1.get(path) && path.startsWith("/groups/") && path !== "/groups/").map(([path]) => path);
   assert.deepEqual(again2, known.slice(1, 3).map((s) => new URL(s.url).pathname), "then the next longest unread");
+});
+
+test("a changed listing writes no page again: only its entries' own pages count", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  PAGES[`${SITE}groups/`] = page("groups, now with a welcome line", ["/groups/men/", "/groups/women/", "/groups/youth/", "/groups/seniors/"]);
+  Object.assign(calls, { notes: 0, write: 0 });
+  const r = await refreshAfter(first, "ways");
+  assert.equal(calls.notes, 1, "the listing's notes taken again");
+  assert.equal(calls.write, 0, "nothing written");
+  assert.deepEqual(r.cursor.changed, []);
+});
+
+test("a changed page writes again only the page written from it", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  assert.deepEqual(first.saved.filter((p) => p.section === "ways-to-belong").map((p) => p.file).sort(), ["ways-groups", "ways-to-belong"]);
+  PAGES[`${SITE}serve/`] = page("serving teams on sundays", []);
+  const hub = await refreshAfter(first, "ways");
+  assert.deepEqual([...hub.k.pages.keys()], ["ways-to-belong.md"], "a hub page: only the section's own page");
+  PAGES = { ...SITE_PAGES, [`${SITE}groups/men/`]: page("men's breakfast moved to saturdays", []) };
+  const entry = await refreshAfter(first, "ways");
+  assert.deepEqual([...entry.k.pages.keys()], ["ways-groups.md"], "an entry: only its directory's page");
+  delete PAGES[`${SITE}groups/seniors/`];
+  PAGES[`${SITE}groups/`] = page("groups", ["/groups/men/", "/groups/women/", "/groups/youth/"]);
+  const gone = await refreshAfter(entry, "ways");
+  assert.deepEqual([...gone.k.pages.keys()], ["ways-groups.md"], "an entry gone: the page that cited it");
+});
+
+test("a page the budget did not write is written at the next refresh, whatever layer comes between", async () => {
+  PAGES = { ...SITE_PAGES };
+  const first = await read();
+  const men = first.sources.find((s) => s.url.endsWith("/groups/men/"))!;
+  PAGES[men.url] = page("men's breakfast moved to saturdays", []);
+  // Enough for one notes call, not for a write.
+  const stopped = await refreshAfter(first, "ways", 250, 0.001);
+  assert.match(stopped.sources.find((s) => s.ref === men.ref)!.notes ?? "", /saturdays/);
+  assert.equal(stopped.k.pages.size, 0, "nothing written");
+  assert.deepEqual(stopped.cursor.changed, [men.ref], "the change waits");
+  const between = await refreshAfter(stopped, "teaching");
+  assert.deepEqual(between.cursor.changed, [men.ref], "another layer carries it on");
+  const next = await refreshAfter(between, "ways");
+  assert.deepEqual([...next.k.pages.keys()], ["ways-groups.md"]);
+  assert.match(next.k.pages.get("ways-groups.md")!.markdown, /saturdays/);
+  assert.deepEqual(next.cursor.changed, []);
 });
 
 test("the most overdue layer is due: teaching daily (12 hours on Sunday and Monday), ways weekly, foundations monthly", () => {

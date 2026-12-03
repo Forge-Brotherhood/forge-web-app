@@ -26,8 +26,10 @@ export type Cursor = {
   queue: Chosen[];
   /** Write jobs finished. */
   jobsDone: number;
-  /** Sections with a page new, changed or gone in this run: a refresh rewrites only these. */
+  /** Sections with a page new, changed or gone in this run. */
   touched: string[];
+  /** Refs of sources new, changed or gone that no page has been written again for yet; carried to the next run. */
+  changed: string[];
   lastRef: number;
   homeUrl: string | null;
   chrome: string[];
@@ -60,6 +62,9 @@ export type LoadedRun = {
   queue: Chosen[];
   jobsDone: number;
   touched: string[];
+  changed: string[];
+  /** The church's saved pages (files without ".md") and the refs they cite, as this step started. */
+  cited: Array<{ file: string; section: string; refs: string[] }>;
   /** When the run started: entries read since are not read again in it. */
   startedAt: number;
   /** Database ids of the sources saved before this step, by ref, and their text, notes and read time then. */
@@ -72,6 +77,7 @@ export async function loadRun(runId: string, render?: RenderPage): Promise<Loade
   if (!church.website) throw new Error("church has no website");
   const c = run.cursor as Partial<Cursor>;
   const rows = await prisma.churchSource.findMany({ where: { churchId: church.id } });
+  const pages = await prisma.churchPage.findMany({ where: { churchId: church.id }, select: { file: true, section: true, sourceIds: true } });
   rows.sort((a, b) => Number(a.ref.slice(1)) - Number(b.ref.slice(1)));
   const sources: Source[] = rows.map((r) => ({
     ref: r.ref,
@@ -101,6 +107,8 @@ export async function loadRun(runId: string, render?: RenderPage): Promise<Loade
     queue: c.queue ?? [],
     jobsDone: c.jobsDone ?? 0,
     touched: c.touched ?? [],
+    changed: c.changed ?? [],
+    cited: pages.map((p) => ({ file: p.file, section: p.section, refs: p.sourceIds })),
     startedAt: run.startedAt.getTime(),
     saved: new Map(rows.map((r) => [r.ref, { id: r.id, textHash: r.textHash, notes: r.notes, fetchedAt: r.fetchedAt.toISOString() }])),
   };
@@ -108,8 +116,8 @@ export async function loadRun(runId: string, render?: RenderPage): Promise<Loade
 
 /**
  * A refresh's first cursor, from the church's last finished run: what the site was learnt to be (home,
- * menus, rendering, feeds found) and the directories with their queues, so a refresh carries on where
- * the last run stopped.
+ * menus, rendering, feeds found), the directories with their queues, and the changes no page was
+ * written again for, so a refresh carries on where the last run stopped.
  */
 export function refreshCursor(last: Partial<Cursor>): Partial<Cursor> {
   return {
@@ -120,6 +128,7 @@ export function refreshCursor(last: Partial<Cursor>): Partial<Cursor> {
     renderedHome: last.renderedHome ?? false,
     refs: last.refs,
     directories: last.directories ?? [],
+    changed: last.changed ?? [],
     ...(last.lastRef ? { lastRef: last.lastRef } : {}),
   };
 }
@@ -187,7 +196,7 @@ export async function saveRun(run: LoadedRun, next: Phase) {
 }
 
 /** The run's state for the next step, as JSON. */
-export function cursorOf(run: Pick<LoadedRun, "k" | "queue" | "jobsDone" | "touched">, next: Phase): Cursor {
+export function cursorOf(run: Pick<LoadedRun, "k" | "queue" | "jobsDone" | "touched" | "changed">, next: Phase): Cursor {
   const { k } = run;
   // The second level is chosen once; after it, only hub pages' links were ever needed.
   const pastDiscover = !["map", "read", "discover"].includes(next);
@@ -198,6 +207,7 @@ export function cursorOf(run: Pick<LoadedRun, "k" | "queue" | "jobsDone" | "touc
     queue: run.queue,
     jobsDone: run.jobsDone,
     touched: run.touched,
+    changed: run.changed,
     lastRef: k.lastRef,
     homeUrl: k.homeUrl,
     chrome: [...k.chrome],
