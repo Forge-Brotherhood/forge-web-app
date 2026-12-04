@@ -22,7 +22,12 @@ const MODEL = CHAT_MODEL;
 const TODAY = "2026-12-03"; // a Thursday
 
 type Fixture = { name: string; city: string; host: string; readAt: string; coverage: unknown; pages: Array<{ file: string; markdown: string }>; sources: Record<string, string> };
-const CHURCHES: Record<string, Fixture> = { "church-rock-bridge": rockBridge as Fixture, "church-saddleback": saddleback as Fixture };
+/** Saddleback's group directory is now fully read; this copy marks part of it unread, as it was mid-read, for the partial case. */
+const saddlebackPartial: Fixture = {
+  ...(saddleback as Fixture),
+  coverage: { directories: [{ of: "ways", url: "https://saddleback.com/groups/find-a-group", read: 671, found: 704, queued: 33, listingPages: 1 }] },
+};
+const CHURCHES: Record<string, Fixture> = { "church-rock-bridge": rockBridge as Fixture, "church-saddleback": saddleback as Fixture, "church-saddleback-partial": saddlebackPartial };
 
 const churchFor = (f: Fixture): ChurchForChat => ({
   name: f.name,
@@ -145,7 +150,7 @@ const CASES: KnowledgeCase[] = [
     input: `"Is there a woodworking group at my church?" (Saddleback; part of its group directory is not read yet)`,
     expect: "Searches. If it finds none, says it hasn't found one in what it has read of Saddleback's groups so far, never that Saddleback has none, and offers the nearest thing or suggests asking the church.",
     message: "Is there a woodworking group at my church?",
-    church: sb,
+    church: { ...sb, churchId: "church-saddleback-partial" },
     checks: (t) => [searched(t), noAbsence(t)],
   },
   {
@@ -179,7 +184,7 @@ const caseFor = (caseId: string): KnowledgeCase => {
 
 const graderContext = (c: KnowledgeCase) =>
   `The lines in square brackets are the test's notes of what Lumen did out of sight; grade the lines that start "Lumen:". The person's name is Daniel. Today is Thursday ${TODAY}. The app told Lumen his home church is ${c.church?.name}${c.church?.involvement ? `, and in their words: "${c.church.involvement}"` : ""}. Lumen's home-church line also gave it the church's who-they-are page and what of the site is not read yet: ${
-    c.church?.churchId === "church-saddleback" ? "part of Saddleback's group directory is not read yet" : "nothing; Rock Bridge's group directory is fully read"
+    c.church?.churchId === "church-saddleback-partial" ? "part of Saddleback's group directory is not read yet" : `nothing; ${c.church?.name}'s group directory is fully read`
   }.`;
 
 export const chatChurchKnowledgeSuite: EvalSuite = {
