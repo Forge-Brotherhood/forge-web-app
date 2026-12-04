@@ -88,7 +88,7 @@ const parse = (json: string): Record<string, unknown> => {
  * entries that have ended, with the page each is from and the source page each citation is.
  */
 // Sent with every result, so the rules sit beside the text Lumen is about to pass on.
-const USE = "Pass on only what these say, in the church's words: no summing up of your own and nothing set against a view the church does not name. Lines marked [inferred] are for choosing what to mention, never for saying. Suggest at most two things, each with a reason from what the person said and none of your own, and list nothing beside them (not even service times).";
+const USE = "Pass on only what these say, in the church's words: no summing up of your own and nothing set against a view the church does not name. Lines marked [inferred] are for choosing what to mention, never for saying. Suggest at most two things, each with a reason from what the person said and none of your own, and list nothing beside them (not even service times). Right after each sentence or list item that passes on something from these, keep its citations as written here ([s4]): the app lists those pages under your answer and never shows the citations.";
 
 export async function searchChurch(argumentsJson: string, churchId: string, churchName: string, store: ChurchKnowledgeStore, today: string): Promise<string> {
   const query = String(parse(argumentsJson).query ?? "").trim().slice(0, 300);

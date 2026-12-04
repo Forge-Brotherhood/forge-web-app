@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getBookDisplayNameFromCode } from "@/lib/bible/bookCodes";
-import { TOOL_ENABLED_GUIDE_SYSTEM_PROMPT } from "@/lib/chat/toolEnabledSystemPrompt";
+import { TOOL_ENABLED_GUIDE_SYSTEM_PROMPT, TOOL_ENABLED_GUIDE_SYSTEM_PROMPT_STRUCTURED } from "@/lib/chat/toolEnabledSystemPrompt";
 import type { ResponsesInputMessage } from "@/lib/openai/responsesClient";
 import {
   GOAL_CATEGORIES,
@@ -646,6 +646,8 @@ export function buildChatContextBundle(args: {
   goalThread?: GoalThread;
   generalThread?: GeneralThread;
   goalSetup?: GoalSetup;
+  /** "structured": the app draws headings and lists. */
+  answerFormat?: "structured";
 }): ChatContextBundle {
   const profile = args.context?.profile;
   const profileBlock = buildUserProfileBlock({
@@ -725,7 +727,7 @@ export function buildChatContextBundle(args: {
     injectedInstructions,
     // The fixed prompt goes first and on its own, so its cached prefix is shared by every request.
     instructions: [
-      { role: "system", content: TOOL_ENABLED_GUIDE_SYSTEM_PROMPT },
+      { role: "system", content: args.answerFormat === "structured" ? TOOL_ENABLED_GUIDE_SYSTEM_PROMPT_STRUCTURED : TOOL_ENABLED_GUIDE_SYSTEM_PROMPT },
       {
         role: "system",
         content: [injectedInstructions, startAddendum, goalThreadSection, goalSetupSection, args.generalThread && !args.goalThread ? buildGeneralThreadSection(args.generalThread) : ""]
