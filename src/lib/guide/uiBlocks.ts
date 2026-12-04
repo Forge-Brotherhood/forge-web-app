@@ -19,7 +19,7 @@ import { STUDY_NOTE_SOURCE, checkFamilyTree, checkTimeline, tableProblem } from 
 import { parseReadingRef } from "@/lib/bible/refKey";
 import { READING_NOTES_GUIDANCE, readingNotes, type ReadingNote } from "@/lib/guide/readingNotes";
 import type { FoundPlace } from "@/lib/chat/tools/churchTools";
-import { KIND_LABEL, hostOf, occasionLine, passagesInWords, readsPassage, sourceHost, type HandedOut } from "@/lib/church/chatChurch";
+import { KIND_LABEL, churchIcon, hostOf, occasionLine, passagesInWords, readsPassage, sourceHost, type HandedOut } from "@/lib/church/chatChurch";
 
 export { parseReadingRef };
 
@@ -444,6 +444,8 @@ export type GuideBlock =
       url?: string;
       /** The site it was read from, e.g. "northside.example". */
       source?: string;
+      /** Our copy of that site's icon, a path on this server; only for the church's own site. */
+      icon?: string;
       churchName: string;
     }
   /**
@@ -459,9 +461,15 @@ export type GuideBlock =
       title: string;
       /** The entry's sentences as the church's site states them, at most four. */
       lines: string[];
+      /** When it meets, where, and what it is: each a phrase copied word for word from `lines`. */
+      when?: string;
+      where?: string;
+      about?: string;
       url?: string;
       /** The site the link is on, e.g. "rockbridge.cc". */
       source?: string;
+      /** Our copy of that site's icon, a path on this server; only for the church's own site. */
+      icon?: string;
       churchName: string;
     }
   | ChurchListBlock;
@@ -705,6 +713,9 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("church_entry"),
     entryId: z.string().trim().min(1).max(200),
+    when: z.string().trim().max(160).optional(),
+    where: z.string().trim().max(160).optional(),
+    about: z.string().trim().max(200).optional(),
   }),
   z.object({
     kind: z.literal("church_list"),
@@ -886,6 +897,9 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
       placeIds: { type: "array", items: { type: "string" }, description: "church_list only: 1 to 5 placeIds from this turn's find_church results, in the order the results gave them." },
       itemId: { type: "string", description: "church_item only: the itemId of one item of their church you were given in this reply (the church headline or look_up_church)." },
       entryId: { type: "string", description: "church_entry only: the entryId of one section search_church gave you in this reply." },
+      when: { type: "string", description: "church_entry only, optional: when it meets or happens, copied word for word from the entry, e.g. \"Saturdays, December 5, 12 and 19, 5:00 PM–8:30 PM\"." },
+      where: { type: "string", description: "church_entry only, optional: where, copied word for word from the entry, e.g. \"Lake Forest campus\"." },
+      about: { type: "string", description: "church_entry only, optional: a short phrase of what it is, copied word for word from the entry." },
       occasion: {
         type: "object",
         description:
@@ -968,7 +982,7 @@ export const buildUiBlocksSystemPrompt = (kinds: GuideBlockKind[], passage: Pass
     church_item:
       "- church_item: when you tell them about one thing their church is teaching or doing (a series, a message, an event, a way to get involved) that they asked about or that answers what they asked. Give the itemId of one item you were given in this reply. The app shows the facts (title, when, summary, where it was read) and a link, so do not repeat them in your prose. One church item per reply.",
     church_entry:
-      "- church_entry: when you pass on one group, class, event or way to serve at their church that search_church gave you in this reply. Give its entryId. This card is the exception to the lead-in rule: write your whole answer first, exactly as you would with no card, then show the card as the last thing in your reply, with nothing after it. One church entry per reply, and never with a church_item.",
+      "- church_entry: when you pass on one group, class, event or way to serve at their church that search_church gave you in this reply. Give its entryId, and copy from the entry, word for word, when it meets (when), where (where) and a short phrase of what it is (about); leave out any the entry does not say. This card is the exception to the lead-in rule: write your whole answer first, exactly as you would with no card, then show the card as the last thing in your reply, with nothing after it. One church entry per reply, and never with a church_item.",
     church_list:
       "- church_list: after find_church for churches near them, to show the places found, in the order the results gave them (nearest first). Give their placeIds. The app shows each with its address and website; never rank them, call one the best or say you know what they are like.",
     church_card:
@@ -1177,6 +1191,7 @@ export async function resolveShowBlockCall(args: {
     const church = args.handedOut!.church;
     const passages = item.passages.map((p) => toRefLink(p)).filter((l): l is RefLink => Boolean(l));
     const source = sourceHost(item, church);
+    const icon = churchIcon(source, church);
     const label = KIND_LABEL[item.kind] ?? "From your church";
     return {
       ok: true,
@@ -1197,6 +1212,7 @@ export async function resolveShowBlockCall(args: {
         ...(item.summary ? { summary: item.summary } : {}),
         ...(item.url ? { url: item.url } : {}),
         ...(source ? { source } : {}),
+        ...(icon ? { icon } : {}),
         churchName: church.name,
         fallback_text: truncate(
           [`${label} at ${church.name}: ${item.title}.`, item.startsAt ? `When: ${item.startsAt}.` : "", item.passages.length ? `${passagesInWords(item.passages).join("; ")}.` : "", item.summary, source ? `From ${source}.` : ""]
@@ -1213,6 +1229,11 @@ export async function resolveShowBlockCall(args: {
     if (!entry) return { ok: false, reason: "entryId is not an entry search_church gave you in this reply" };
     const church = args.handedOut!.church;
     const source = hostOf(entry.url, church.host);
+    const icon = churchIcon(source, church);
+    // Kept only when copied from the entry, so the card says nothing the church's page does not.
+    const said = plainWords(entry.lines.join(" "));
+    const copied = (phrase?: string) => (phrase && plainWords(phrase) && said.includes(plainWords(phrase)) ? phrase.replace(/\.$/, "") : undefined);
+    const facts = { when: copied(input.when), where: copied(input.where), about: copied(input.about) };
     return {
       ok: true,
       block: {
@@ -1222,8 +1243,12 @@ export async function resolveShowBlockCall(args: {
         entryId: entry.id,
         title: entry.title,
         lines: entry.lines,
+        ...(facts.when ? { when: facts.when } : {}),
+        ...(facts.where ? { where: facts.where } : {}),
+        ...(facts.about ? { about: facts.about } : {}),
         ...(entry.url ? { url: entry.url } : {}),
         ...(source ? { source } : {}),
+        ...(icon ? { icon } : {}),
         churchName: church.name,
         fallback_text: truncate([`At ${church.name}: ${entry.title}.`, ...entry.lines, source ? `From ${source}.` : ""].filter(Boolean).join(" "), 2000),
       },
@@ -1767,3 +1792,15 @@ export const blockReferences = (blocks: GuideBlock[]): Set<string> => {
   }
   return refs;
 };
+
+/** Words to compare a phrase against an entry: case, quotes, dashes, spacing and a closing period ignored. */
+function plainWords(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\.$/, "");
+}

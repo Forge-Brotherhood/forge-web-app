@@ -231,6 +231,10 @@ export const hostOf = (url: string | null, fallback: string | null) => {
 /** The source shown on a card: the item's own site, else the church's. */
 export const sourceHost = (it: ChurchItemRow, church: { host: string | null }) => hostOf(it.url, church.host);
 
+/** Our copy of the church site's icon for a card whose source is the church's own site (as answer sources do). */
+export const churchIcon = (source: string | null, church: { host: string | null }) =>
+  source && church.host && source === church.host ? `/api/church-icon/${encodeURIComponent(source)}` : null;
+
 /** "Alongside The Nativity at Northside Community Church", for a card that a church item is the occasion of. */
 export function occasionLine(it: ChurchItemRow, churchName: string): string {
   if (it.kind === "event" || it.kind === "way") return `For ${it.title} at ${churchName}`;
