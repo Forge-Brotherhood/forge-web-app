@@ -63,6 +63,7 @@ test("church_item is filled from the stored item the model was handed", async ()
     summary: "On God's mercy and the potter and the clay in Romans 9.",
     url: "https://northside.example/m-potter",
     source: "northside.example",
+    icon: "/api/church-icon/northside.example",
     churchName: "Northside Community Church",
     fallback_text:
       "Message at Northside Community Church: Mercy and the Potter. When: 2026-11-22. Romans 9:14-24. On God's mercy and the potter and the clay in Romans 9. From northside.example.",
@@ -138,9 +139,53 @@ test("church_entry is filled from the entry search_church handed out, and refuse
     lines: ["A walking group open to everyone."],
     url: "https://www.rockbridge.cc/connect-group/walks/",
     source: "rockbridge.cc",
+    icon: "/api/church-icon/rockbridge.cc",
     churchName: "Rock Bridge Community Church",
     fallback_text: "At Rock Bridge Community Church: Rock Bridge Walks. A walking group open to everyone. From rockbridge.cc.",
   });
+  handed.entries!.set("ways-connect-group#6", { id: "ways-connect-group#6", title: "Elsewhere", lines: [], url: "https://signup.example.org/walks" });
+  const elsewhere = (await entry({ kind: "church_entry", entryId: "ways-connect-group#6" }, handed)) as { block: { source?: string; icon?: string } };
+  assert.equal(elsewhere.block.source, "signup.example.org");
+  assert.equal(elsewhere.block.icon, undefined, "no icon for a page on another site");
   assert.deepEqual(await entry({ kind: "church_entry", entryId: "ways-connect-group#5" }, handed), { ok: false, reason: "entryId is not an entry search_church gave you in this reply" });
   assert.equal((await entry({ kind: "church_entry", entryId: "ways-connect-group#4" })).ok, false, "nothing handed out in this request");
+});
+
+test("church_entry keeps when, where and about only when copied word for word from the entry", async () => {
+  const handed: HandedOut = {
+    church: { name: "Saddleback Church", host: "saddleback.com" },
+    items: new Map(),
+    entries: new Map([
+      [
+        "events#2",
+        {
+          id: "events#2",
+          title: "Christmas Village",
+          lines: ["The free Christmas Village runs on Saturdays, December 5, 12 and 19, 5:00 PM–8:30 PM PST on the Lake Forest campus.", "There’s cookie decorating, crafts, festive photo spots and live music."],
+          url: null,
+        },
+      ],
+    ]),
+  };
+  const result = await resolveWith(
+    {
+      kind: "church_entry",
+      entryId: "events#2",
+      when: "Saturdays, December 5, 12 and 19, 5:00 PM-8:30 PM",
+      where: "Lake Forest campus.",
+      about: "There's cookie decorating, crafts, festive photo spots and live music",
+    },
+    handed,
+    ["church_entry"]
+  );
+  assert.ok(result.ok);
+  const block = result.block as { when?: string; where?: string; about?: string };
+  assert.equal(block.when, "Saturdays, December 5, 12 and 19, 5:00 PM-8:30 PM", "a plain dash matches the page's en dash");
+  assert.equal(block.where, "Lake Forest campus", "a closing period is dropped");
+  assert.equal(block.about, "There's cookie decorating, crafts, festive photo spots and live music");
+
+  const invented = await resolveWith({ kind: "church_entry", entryId: "events#2", when: "Every Saturday night", where: "The Refinery", about: "A fun night for families" }, handed, ["church_entry"]);
+  assert.ok(invented.ok, "the card is still shown");
+  const plain = invented.block as { when?: string; where?: string; about?: string };
+  assert.deepEqual([plain.when, plain.where, plain.about], [undefined, undefined, undefined], "words the entry does not say are dropped");
 });
