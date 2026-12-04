@@ -447,7 +447,7 @@ export async function handleChatRequest(args: {
         const runChurchTool = createChurchToolRunner({ church: churchContext, now: appNow() });
         const today = args.input.context?.today ?? new Date().toISOString().slice(0, 10);
         const church = await churchLoad;
-        // The church items the model is given in this request; a card may name only these.
+        // The church items (and knowledge entries) the model is given in this request; a card may name only these.
         const handedOut: HandedOut = { church: { name: "", host: null }, items: new Map() };
         const churchLine = churchHeadline(churchContext, church, today, handedOut);
         markStage("church");
@@ -602,8 +602,12 @@ export async function handleChatRequest(args: {
             }
             if (call.name === LOOK_UP_CHURCH) return lookUpChurch(call.argumentsJson, church, today, handedOut);
             if ((call.name === SEARCH_CHURCH || call.name === OPEN_CHURCH_PAGE) && church?.knowledge && churchContext?.churchId) {
-              const run = call.name === SEARCH_CHURCH ? searchChurch : openChurchPage;
-              const output = await run(call.argumentsJson, churchContext.churchId, church.name, args.knowledgeStore ?? prismaChurchKnowledgeStore, today).catch(() => JSON.stringify({ ok: false, reason: "unavailable" }));
+              const store = args.knowledgeStore ?? prismaChurchKnowledgeStore;
+              const answer =
+                call.name === SEARCH_CHURCH
+                  ? searchChurch(call.argumentsJson, churchContext.churchId, church.name, store, today, handedOut)
+                  : openChurchPage(call.argumentsJson, churchContext.churchId, church.name, store, today);
+              const output = await answer.catch(() => JSON.stringify({ ok: false, reason: "unavailable" }));
               for (const [ref, page] of handedOutSources(output)) handedOutPages.set(ref, page);
               return output;
             }

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { embedTexts } from "@/lib/church/knowledge/model";
+import type { ChurchEntry, HandedOut } from "@/lib/church/chatChurch";
 
 /**
  * The person's church in a chat, from its knowledge base (church-knowledge-phase2-plan.md §2, §3): the
@@ -59,13 +60,45 @@ export function currentPage(markdown: string, today: string): string {
     .trim();
 }
 
-/** Whether a search chunk is an entry that ended before today: its heading path ends at that entry. */
+/** The entry a search chunk is, when its heading path ends at one, with its place among the page's entries. */
+const entryOf = (chunk: string, markdown: string) => {
+  const last = chunk.split("\n", 1)[0].split(" > ").at(-1)?.trim();
+  const all = entries(markdown);
+  const i = all.findIndex((e) => e.heading === last);
+  return i < 0 ? null : { ...all[i], n: i + 1 };
+};
+
+/** Whether a search chunk is an entry that ended before today. */
 const chunkEnded = (chunk: string, markdown: string, today: string) => {
-  const path = chunk.split("\n", 1)[0].split(" > ");
-  const last = path.at(-1)?.trim();
-  const entry = entries(markdown).find((e) => e.heading === last);
+  const entry = entryOf(chunk, markdown);
   return Boolean(entry?.ends && entry.ends < today);
 };
+
+const LINKED = /^\[(.+?)\]\((https?:\/\/[^)\s]+)\)$/;
+const MAX_LINES = 4;
+
+/**
+ * What a church_entry card shows, all from the saved page (church-knowledge-phase2-plan.md §3): the
+ * heading, the entry's cited sentences without their citations (never an [inferred] line), and its link:
+ * the heading's own link, or else the first source it cites.
+ */
+export function entryFacts(id: string, markdown: string, entry: { heading: string; start: number; end: number }, sources: Record<string, string>): ChurchEntry {
+  const linked = entry.heading.match(LINKED);
+  const body = markdown
+    .split("\n")
+    .slice(entry.start + 1, entry.end)
+    .join("\n")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/[^\]\n]*\[inferred\]/gi, "")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1");
+  const parts = body.split(/((?:\s*\[s\d+\])+)/i);
+  const lines = parts
+    .flatMap((text, i) => (i % 2 === 0 && parts[i + 1] ? [text.trim()] : []))
+    .filter(Boolean)
+    .slice(0, MAX_LINES);
+  const firstRef = citedRefs(body)[0];
+  return { id, title: linked ? linked[1] : entry.heading, lines, url: linked ? linked[2] : (firstRef && sources[firstRef]) || null };
+}
 
 const citedRefs = (text: string) => [...new Set([...text.matchAll(/\[(s\d+)\]/gi)].map((m) => m[1].toLowerCase()))];
 
@@ -90,17 +123,26 @@ const parse = (json: string): Record<string, unknown> => {
 // Sent with every result, so the rules sit beside the text Lumen is about to pass on.
 const USE = "Pass on only what these say, in the church's words: no summing up of your own and nothing set against a view the church does not name. Lines marked [inferred] are for choosing what to mention, never for saying. Suggest at most two things, each with a reason from what the person said and none of your own, and list nothing beside them (not even service times). Right after each sentence or list item that passes on something from these, keep its citations as written here ([s4]): the app lists those pages under your answer and never shows the citations.";
 
-export async function searchChurch(argumentsJson: string, churchId: string, churchName: string, store: ChurchKnowledgeStore, today: string): Promise<string> {
+export async function searchChurch(argumentsJson: string, churchId: string, churchName: string, store: ChurchKnowledgeStore, today: string, handedOut?: HandedOut): Promise<string> {
   const query = String(parse(argumentsJson).query ?? "").trim().slice(0, 300);
   if (!query) return JSON.stringify({ ok: false, reason: "empty_query" });
   const near = await store.nearest(churchId, query, NEAREST);
   const pages = new Map((await store.pages(churchId, [...new Set(near.map((c) => c.file))])).map((p) => [p.file, p.markdown]));
   const seen = new Set<string>();
-  const sections = near
+  const chunks = near
     .filter((c) => !chunkEnded(c.text, pages.get(c.file) ?? "", today) && !seen.has(c.text) && seen.add(c.text))
-    .slice(0, MAX_SECTIONS)
-    .map((c) => ({ page: c.file, text: c.text }));
-  return JSON.stringify({ ok: true, church: churchName, use: USE, sections, sources: await sourcesOf(store, churchId, sections.map((s) => s.text)) });
+    .slice(0, MAX_SECTIONS);
+  const sources = await sourcesOf(store, churchId, chunks.map((c) => c.text));
+  // An entry is handed out by its id, so a church_entry card can name it in this reply.
+  const sections = chunks.map((c) => {
+    const markdown = pages.get(c.file) ?? "";
+    const entry = entryOf(c.text, markdown);
+    if (!entry || !handedOut) return { page: c.file, text: c.text };
+    const entryId = `${c.file}#${entry.n}`;
+    (handedOut.entries ??= new Map()).set(entryId, entryFacts(entryId, markdown, entry, sources));
+    return { page: c.file, entryId, text: c.text };
+  });
+  return JSON.stringify({ ok: true, church: churchName, use: USE, sections, sources });
 }
 
 /** Answers open_church_page: one whole page as it stands today (cut at 20,000 characters), and the names of the others. */
