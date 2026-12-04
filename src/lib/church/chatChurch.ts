@@ -165,6 +165,9 @@ export const byDefault = (a: ChurchItemRow, b: ChurchItemRow) => {
   return 0;
 };
 
+/** How to pass these items on, given with them: the model keeps to rules in a result better than in the prompt alone. */
+const USE = "Pass on what these say, in the church's words, by the church's name. Name a message by its title and its passage. If you say Christians read a passage differently, point them to their pastor in the same reply. Say nothing of your own about what a thing will be like or whether it suits them, and do not hedge (\"probably\", \"might\", \"looks like\"). Never call one of several the only one, and say nothing about whether they went, will go or will hear it.";
+
 /**
  * Answers `look_up_church`: at most 8 current items of their church (never `info`), newest or soonest
  * first, matched loosely on `query`. When nothing matches the query, the items of that kind are given
@@ -193,6 +196,7 @@ export function lookUpChurch(argumentsJson: string, church: ChurchForChat | null
   return JSON.stringify({
     ok: true,
     church: church.name,
+    use: USE,
     readOn: church.lastReadAt!.toISOString().slice(0, 10),
     ...(wanted.length ? { matched } : {}),
     items: items.map((it) => ({
