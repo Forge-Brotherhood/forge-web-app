@@ -12,6 +12,8 @@ const isPublicRoute = createRouteMatcher([
   '/api/bible/books',
   '/api/bible/chapters',
   '/api/bible/chapter/(.*)',
+  // A church website's icon, for the sources under Lumen's answers (public, cacheable)
+  '/api/church-icon/(.*)',
   // Jobs/cron API routes (protected by API key, not Clerk)
   '/api/jobs/(.*)',
   '/api/cron/(.*)',
