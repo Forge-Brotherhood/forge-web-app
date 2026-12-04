@@ -52,7 +52,10 @@ export type ChurchContext = {
 };
 
 /** What the model was handed in this request, by item id: a card or an occasion may name only these. */
-export type HandedOut = { church: { name: string; host: string | null }; items: Map<string, ChurchItemRow> };
+/** An entry of the church's knowledge pages that search_church handed to the model; a church_entry card is filled from it. */
+export type ChurchEntry = { id: string; title: string; lines: string[]; url: string | null };
+
+export type HandedOut = { church: { name: string; host: string | null }; items: Map<string, ChurchItemRow>; entries?: Map<string, ChurchEntry> };
 
 export const LOOK_UP_CHURCH = "look_up_church";
 const MAX_LOOKUP = 8;
@@ -217,7 +220,7 @@ export function lookUpChurch(argumentsJson: string, church: ChurchForChat | null
 /** The words for an item's kind on its card. */
 export const KIND_LABEL: Record<string, string> = { series: "Series", message: "Message", event: "Event", way: "Get involved" };
 
-const hostOf = (url: string | null, fallback: string | null) => {
+export const hostOf = (url: string | null, fallback: string | null) => {
   try {
     return url ? new URL(url).hostname.replace(/^www\./, "") : fallback;
   } catch {

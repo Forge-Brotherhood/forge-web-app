@@ -20,6 +20,8 @@ export type RunMainChatResponseArgs = {
   onToolResult?: (call: ContextToolCall, output: string) => void;
   onToolCallStarted?: (call: ToolCallStart) => void;
   onToolCallArgumentsDelta?: (itemId: string, delta: string) => void;
+  /** The app draws headings and lists: line breaks are kept rather than folded into one paragraph. */
+  keepLineBreaks?: boolean;
 };
 
 export async function runMainChatResponse(args: RunMainChatResponseArgs): Promise<{
@@ -32,6 +34,7 @@ export async function runMainChatResponse(args: RunMainChatResponseArgs): Promis
   let finalText = "";
 
   const normalizeAssistantDelta = (delta: string): string => {
+    if (args.keepLineBreaks) return delta;
     // Enforce "single paragraph, no line breaks" at runtime.
     // We normalize any newlines into spaces and collapse excess whitespace.
     const normalized = delta.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ");

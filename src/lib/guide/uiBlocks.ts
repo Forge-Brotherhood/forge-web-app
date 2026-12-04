@@ -19,7 +19,7 @@ import { STUDY_NOTE_SOURCE, checkFamilyTree, checkTimeline, tableProblem } from 
 import { parseReadingRef } from "@/lib/bible/refKey";
 import { READING_NOTES_GUIDANCE, readingNotes, type ReadingNote } from "@/lib/guide/readingNotes";
 import type { FoundPlace } from "@/lib/chat/tools/churchTools";
-import { KIND_LABEL, occasionLine, passagesInWords, readsPassage, sourceHost, type HandedOut } from "@/lib/church/chatChurch";
+import { KIND_LABEL, hostOf, occasionLine, passagesInWords, readsPassage, sourceHost, type HandedOut } from "@/lib/church/chatChurch";
 
 export { parseReadingRef };
 
@@ -55,6 +55,7 @@ export const GUIDE_BLOCK_KINDS = [
   "table",
   "church_card",
   "church_item",
+  "church_entry",
   "church_list",
 ] as const;
 export type GuideBlockKind = (typeof GUIDE_BLOCK_KINDS)[number];
@@ -445,6 +446,24 @@ export type GuideBlock =
       source?: string;
       churchName: string;
     }
+  /**
+   * One entry of the person's church's knowledge pages (a group, a class, an event, a way to serve). The
+   * model names only an entry search_church handed it in this request; every line is copied from the page.
+   */
+  | {
+      id: string;
+      kind: "church_entry";
+      v: 1;
+      fallback_text: string;
+      entryId: string;
+      title: string;
+      /** The entry's sentences as the church's site states them, at most four. */
+      lines: string[];
+      url?: string;
+      /** The site the link is on, e.g. "rockbridge.cc". */
+      source?: string;
+      churchName: string;
+    }
   | ChurchListBlock;
 
 /**
@@ -684,6 +703,10 @@ const showBlockArgsSchema = z.discriminatedUnion("kind", [
     itemId: z.string().trim().min(1).max(64),
   }),
   z.object({
+    kind: z.literal("church_entry"),
+    entryId: z.string().trim().min(1).max(200),
+  }),
+  z.object({
     kind: z.literal("church_list"),
     placeIds: z.array(z.string().trim().min(1).max(300)).min(1).max(5),
   }),
@@ -862,6 +885,7 @@ export const buildShowBlockTool = (kinds: GuideBlockKind[]): ResponsesTool => ({
       placeId: { type: "string", description: "church_card only: the placeId of one place from this turn's find_church results." },
       placeIds: { type: "array", items: { type: "string" }, description: "church_list only: 1 to 5 placeIds from this turn's find_church results, in the order the results gave them." },
       itemId: { type: "string", description: "church_item only: the itemId of one item of their church you were given in this reply (the church headline or look_up_church)." },
+      entryId: { type: "string", description: "church_entry only: the entryId of one section search_church gave you in this reply." },
       occasion: {
         type: "object",
         description:
@@ -943,6 +967,8 @@ export const buildUiBlocksSystemPrompt = (kinds: GuideBlockKind[], passage: Pass
       "- table: only to compare two or more things across two or more qualities (the four Gospels, the feasts of Leviticus 23, the kings of Judah and Israel). Never for a plain list of items or steps; use prose for that. Give a title, columns (2 to 6 headers; the first may be empty when it holds row labels) and 1 to 14 rows with exactly one short cell per column; add section to a row to start a group. Two columns make a fact sheet of labels and values. Write verse references in cells as plain text (Leviticus 23:5), never quoted Scripture. Do not repeat the table in your prose; say in a sentence what to notice.",
     church_item:
       "- church_item: when you tell them about one thing their church is teaching or doing (a series, a message, an event, a way to get involved) that they asked about or that answers what they asked. Give the itemId of one item you were given in this reply. The app shows the facts (title, when, summary, where it was read) and a link, so do not repeat them in your prose. One church item per reply.",
+    church_entry:
+      "- church_entry: when you pass on one group, class, event or way to serve at their church that search_church gave you in this reply. Give its entryId. This card is the exception to the lead-in rule: write your whole answer first, exactly as you would with no card, then show the card as the last thing in your reply, with nothing after it. One church entry per reply, and never with a church_item.",
     church_list:
       "- church_list: after find_church for churches near them, to show the places found, in the order the results gave them (nearest first). Give their placeIds. The app shows each with its address and website; never rank them, call one the best or say you know what they are like.",
     church_card:
@@ -1178,6 +1204,28 @@ export async function resolveShowBlockCall(args: {
             .join(" "),
           2000
         ),
+      },
+    };
+  }
+
+  if (input.kind === "church_entry") {
+    const entry = args.handedOut?.entries?.get(input.entryId);
+    if (!entry) return { ok: false, reason: "entryId is not an entry search_church gave you in this reply" };
+    const church = args.handedOut!.church;
+    const source = hostOf(entry.url, church.host);
+    return {
+      ok: true,
+      block: {
+        id: args.blockId,
+        kind: "church_entry",
+        v: 1,
+        entryId: entry.id,
+        title: entry.title,
+        lines: entry.lines,
+        ...(entry.url ? { url: entry.url } : {}),
+        ...(source ? { source } : {}),
+        churchName: church.name,
+        fallback_text: truncate([`At ${church.name}: ${entry.title}.`, ...entry.lines, source ? `From ${source}.` : ""].filter(Boolean).join(" "), 2000),
       },
     };
   }

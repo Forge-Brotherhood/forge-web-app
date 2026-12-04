@@ -17,6 +17,7 @@ import { findKnownChurch } from "@/lib/church/churchStore";
 import { serverReaderDeps } from "@/lib/church/refresh";
 import { LOOK_UP_CHURCH, churchHeadline, lookUpChurch, type ChurchChatStore, type ChurchForChat, type HandedOut } from "@/lib/church/chatChurch";
 import { OPEN_CHURCH_PAGE, SEARCH_CHURCH, openChurchPage, prismaChurchKnowledgeStore, searchChurch, type ChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
+import { answerSources, createCitationFilter, handedOutInHistory, handedOutSources, type AnswerSource } from "@/lib/chat/answerSources";
 import { prismaChurchChatStore } from "@/lib/church/churchStore";
 import { appNow } from "@/lib/devClock";
 import {
@@ -79,6 +80,8 @@ type SSEEvent =
   | { type: "notification_settings"; changes: NotificationSettingsEvent }
   /** The user's home church changed; the app applies it to their own record. Nothing is stored here. */
   | ({ type: "church" } & ChurchEvent)
+  /** The church pages this request's text drew on, from their citations (lumen-answers-plan.md). */
+  | { type: "sources"; sources: AnswerSource[] }
   /**
    * `items` is what this request added to the conversation; the app appends them to its history.
    * With `pendingToolCalls` the reply is unfinished: the app answers the calls from the user's
@@ -113,6 +116,8 @@ export const chatRequestFields = {
   uiBlocks: z.array(z.string().max(40)).max(40).optional(),
   /** The card the user asked to see, by tapping its example in Lumen's menu. */
   requestedBlock: z.string().max(40).optional(),
+  /** "structured": the app draws headings and lists, so answers may use them (lumen-answers-plan.md). */
+  answerFormat: z.enum(["structured"]).optional(),
 };
 
 /** A request either starts a turn with a message or continues one with tool outputs, never both. */
@@ -229,6 +234,8 @@ export type HandleChatInput = {
   uiBlocks?: string[];
   /** The card the user asked to see, by tapping its example in Lumen's menu. */
   requestedBlock?: string;
+  /** "structured": the app draws headings and lists. */
+  answerFormat?: "structured";
 };
 
 export async function handleChatRequest(args: {
@@ -334,6 +341,7 @@ export async function handleChatRequest(args: {
           goalThread: args.input.goalThread,
           goalSetup: args.input.goalSetup,
           generalThread: args.input.generalThread,
+          answerFormat: args.input.answerFormat,
         });
         // A continuation adds only the answers to the calls left pending by the previous request.
         const input = args.input.toolOutputs
@@ -406,6 +414,10 @@ export async function handleChatRequest(args: {
         const flushHeldBlocks = () => {
           for (const block of heldBlocks.splice(0)) write({ type: "block", block });
         };
+        // Citations Lumen keeps from the church's pages are taken out of the text; the pages they name,
+        // if they were handed out in this conversation, are sent as the answer's sources.
+        const citations = createCitationFilter();
+        const handedOutPages = handedOutInHistory(args.input.history, new Set([SEARCH_CHURCH, OPEN_CHURCH_PAGE]));
         // Quick replies answer the guide's closing question, so they always go out after all text.
         let quickReplies: GuideBlock | null = null;
 
@@ -435,7 +447,7 @@ export async function handleChatRequest(args: {
         const runChurchTool = createChurchToolRunner({ church: churchContext, now: appNow() });
         const today = args.input.context?.today ?? new Date().toISOString().slice(0, 10);
         const church = await churchLoad;
-        // The church items the model is given in this request; a card may name only these.
+        // The church items (and knowledge entries) the model is given in this request; a card may name only these.
         const handedOut: HandedOut = { church: { name: "", host: null }, items: new Map() };
         const churchLine = churchHeadline(churchContext, church, today, handedOut);
         markStage("church");
@@ -480,6 +492,7 @@ export async function handleChatRequest(args: {
           tools,
           // A shown block costs one tool round trip, so allow one more when blocks are on.
           maxToolIterations: modelBlockKinds.length ? 4 : 3,
+          keepLineBreaks: args.input.answerFormat === "structured",
           signal: args.request.signal,
           isClientToolCall: (call) => CLIENT_TOOL_NAMES.has(call.name),
           isFinalToolCall: isQuickRepliesCall,
@@ -512,11 +525,14 @@ export async function handleChatRequest(args: {
               if (/\S/.test(lastTurnChar) && /^\S/.test(delta)) text = ` ${delta}`;
             }
             if (delta.trim()) answerTextStarted = true;
-            if (text) lastTurnChar = text.slice(-1);
-            write({ type: "delta", text });
+            const shown = citations.push(text);
+            if (shown) lastTurnChar = shown.slice(-1);
+            if (shown) write({ type: "delta", text: shown });
           },
           onToolCall: (call) => {
             markStage(call.name);
+            const rest = citations.flush();
+            if (rest) write({ type: "delta", text: rest });
           },
           onToolResult: (call, output) => {
             markStage(`${call.name}_done`);
@@ -586,8 +602,14 @@ export async function handleChatRequest(args: {
             }
             if (call.name === LOOK_UP_CHURCH) return lookUpChurch(call.argumentsJson, church, today, handedOut);
             if ((call.name === SEARCH_CHURCH || call.name === OPEN_CHURCH_PAGE) && church?.knowledge && churchContext?.churchId) {
-              const run = call.name === SEARCH_CHURCH ? searchChurch : openChurchPage;
-              return run(call.argumentsJson, churchContext.churchId, church.name, args.knowledgeStore ?? prismaChurchKnowledgeStore, today).catch(() => JSON.stringify({ ok: false, reason: "unavailable" }));
+              const store = args.knowledgeStore ?? prismaChurchKnowledgeStore;
+              const answer =
+                call.name === SEARCH_CHURCH
+                  ? searchChurch(call.argumentsJson, churchContext.churchId, church.name, store, today, handedOut)
+                  : openChurchPage(call.argumentsJson, churchContext.churchId, church.name, store, today);
+              const output = await answer.catch(() => JSON.stringify({ ok: false, reason: "unavailable" }));
+              for (const [ref, page] of handedOutSources(output)) handedOutPages.set(ref, page);
+              return output;
             }
             if (call.name === PREVIEW_CHURCH) {
               let placeId = "";
@@ -612,6 +634,8 @@ export async function handleChatRequest(args: {
           },
         });
         markStage("model_done");
+        const restOfText = citations.flush();
+        if (restOfText) write({ type: "delta", text: restOfText });
         // Written while the rest of the reply is put together; waited for before the stream ends.
         // Explain on selected verses opens the reader's chat with them; it is told apart from the rest of chat.
         const feature = isGreeting && args.input.selectionState === "selected" ? "explain" : "chat";
@@ -677,6 +701,10 @@ export async function handleChatRequest(args: {
         }
 
         if (finished) write({ type: "actions", actions });
+        const sources = church
+          ? answerSources({ refs: citations.refs, handedOut: handedOutPages, church: { name: church.name, host: church.host, readAt: church.knowledge?.readAt ?? null } })
+          : [];
+        if (sources.length) write({ type: "sources", sources });
         await usageWrite;
         write({ type: "done", conversationId, items, ...(finished ? {} : { pendingToolCalls }) });
         stage = "done";

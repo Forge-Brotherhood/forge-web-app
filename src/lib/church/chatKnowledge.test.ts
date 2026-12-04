@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { HandedOut } from "./chatChurch";
 import { coverageText, currentPage, openChurchPage, searchChurch, whoTheyAreText, type ChurchKnowledgeStore } from "./chatKnowledge";
 
 const EVENTS = `# What's on
@@ -57,6 +58,43 @@ test("search: nearest sections without ended entries or repeats, with each citat
   assert.deepEqual(answer.sections.map((x: { page: string }) => x.page), ["ways-find-a-group-other", "whats-on"]);
   assert.deepEqual(answer.sources, { s148: "https://church.example/s148", s3: "https://church.example/s3" });
   assert.equal(JSON.parse(await searchChurch("{}", "c1", "Saddleback Church", s, "2026-12-03")).ok, false);
+});
+
+test("search hands out its entries by id, with card facts copied from the page", async () => {
+  const groups = `# Connect groups
+
+## Dalton
+
+### [Rock Bridge Walks](https://rockbridge.cc/connect-group/walks/)
+A walking group open to everyone. [s20] It meets on the [Greenway](https://dalton.example/greenway) Tuesdays at 6:00 pm. [s20][s21] Suits: People who like being active. [inferred]
+
+### Men in the Arena
+Men gather Sundays at 9:15 am. [s30]
+
+Suits: Men looking for discipleship. [inferred]`;
+  const s: ChurchKnowledgeStore = {
+    nearest: async () => [
+      { file: "ways-connect-group", text: "Connect groups > Dalton > Men in the Arena\n\nMen gather Sundays at 9:15 am. [s30]" },
+      { file: "ways-connect-group", text: "Connect groups > Dalton > [Rock Bridge Walks](https://rockbridge.cc/connect-group/walks/)\n\nA walking group open to everyone. [s20]" },
+      { file: "ways-connect-group", text: "Connect groups > Dalton\n\nGroups meet across Dalton. [s19]" },
+    ],
+    pages: async () => [{ file: "ways-connect-group", markdown: groups }],
+    sourceUrls: async (_id, refs) => refs.map((ref) => ({ ref, url: `https://rockbridge.cc/${ref}` })),
+  };
+  const handed: HandedOut = { church: { name: "Rock Bridge", host: "rockbridge.cc" }, items: new Map() };
+  const answer = JSON.parse(await searchChurch(JSON.stringify({ query: "walking" }), "c1", "Rock Bridge", s, "2026-12-03", handed));
+  assert.deepEqual(answer.sections.map((x: { entryId?: string }) => x.entryId), ["ways-connect-group#2", "ways-connect-group#1", undefined]);
+  assert.deepEqual(handed.entries?.get("ways-connect-group#1"), {
+    id: "ways-connect-group#1",
+    title: "Rock Bridge Walks",
+    lines: ["A walking group open to everyone.", "It meets on the Greenway Tuesdays at 6:00 pm."],
+    url: "https://rockbridge.cc/connect-group/walks/",
+  });
+  assert.deepEqual(handed.entries?.get("ways-connect-group#2"), { id: "ways-connect-group#2", title: "Men in the Arena", lines: ["Men gather Sundays at 9:15 am."], url: "https://rockbridge.cc/s30" });
+  assert.equal(handed.entries?.size, 2);
+
+  const quiet = JSON.parse(await searchChurch(JSON.stringify({ query: "walking" }), "c1", "Rock Bridge", s, "2026-12-03"));
+  assert.equal(quiet.sections[0].entryId, undefined, "without a handedOut nothing is handed out");
 });
 
 test("open: a page as it stands today and the names of the others; an unknown page lists them", async () => {
