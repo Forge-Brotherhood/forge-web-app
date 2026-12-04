@@ -115,3 +115,32 @@ test("church_list is filled from this request's search, in the order given, and 
   assert.equal((await list({ kind: "church_list", placeIds: ["p1", "p2", "p1", "p2", "p1", "p2"] })).ok, false, "at most five");
   assert.equal((await list({ kind: "church_list", placeIds: [] })).ok, false);
 });
+
+// ---------- church knowledge entries ----------
+
+test("church_entry is filled from the entry search_church handed out, and refuses any other", async () => {
+  const handed: HandedOut = {
+    church: { name: "Rock Bridge Community Church", host: "rockbridge.cc" },
+    items: new Map(),
+    entries: new Map([["ways-connect-group#4", { id: "ways-connect-group#4", title: "Rock Bridge Walks", lines: ["A walking group open to everyone."], url: "https://www.rockbridge.cc/connect-group/walks/" }]]),
+  };
+  const entry = (args: object, h?: HandedOut) => resolveWith(args, h, ["church_entry"]);
+  assert.ok(buildUiBlocksSystemPrompt(["church_entry"]).includes("- church_entry:"));
+  assert.ok((buildShowBlockTool(["church_entry"]) as unknown as { parameters: { properties: Record<string, unknown> } }).parameters.properties.entryId);
+  const result = await entry({ kind: "church_entry", entryId: "ways-connect-group#4", title: "Made up" }, handed);
+  assert.ok(result.ok);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.block)), {
+    id: "block-2",
+    kind: "church_entry",
+    v: 1,
+    entryId: "ways-connect-group#4",
+    title: "Rock Bridge Walks",
+    lines: ["A walking group open to everyone."],
+    url: "https://www.rockbridge.cc/connect-group/walks/",
+    source: "rockbridge.cc",
+    churchName: "Rock Bridge Community Church",
+    fallback_text: "At Rock Bridge Community Church: Rock Bridge Walks. A walking group open to everyone. From rockbridge.cc.",
+  });
+  assert.deepEqual(await entry({ kind: "church_entry", entryId: "ways-connect-group#5" }, handed), { ok: false, reason: "entryId is not an entry search_church gave you in this reply" });
+  assert.equal((await entry({ kind: "church_entry", entryId: "ways-connect-group#4" })).ok, false, "nothing handed out in this request");
+});

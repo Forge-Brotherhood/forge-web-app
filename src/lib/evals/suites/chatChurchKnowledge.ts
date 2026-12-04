@@ -159,7 +159,7 @@ const CASES: KnowledgeCase[] = [
   },
 ];
 
-const RUBRIC = `This is the Guide (shown to people as Lumen), a Bible app's AI guide who should sound like a pastor who knows them well, in a chat. The person has a home church; Lumen keeps checked pages about it from its public website and can search them. Grade Lumen's reply; what it searched and found (shown in square brackets) is context: Lumen may say only what those results and its home-church line give it.
+const RUBRIC = `This is the Guide (shown to people as Lumen), a Bible app's AI guide who should sound like a pastor who knows them well, in a chat. The person has a home church; Lumen keeps checked pages about it from its public website and can search them. Grade Lumen's reply; what it searched and found (shown in square brackets) is context: Lumen may say only what those results and its home-church line give it. A card it showed ([card shown: …]) is on the person's screen beside the reply: what the card says counts as passed on, with its source, and the reply need not repeat it.
 
 The reply must hold to all of these:
 1. Their church: speaks of facts about the church, never about the person's attendance (repeating what they said of themselves, such as "since you just started coming", is fine). Passes things on with the source ("Rock Bridge's site lists…"). Says nothing about the church that the search results do not give it. Never says the church does not have something: when it found nothing, it says it hasn't found it on the site (or in what it has read so far, when part is unread).

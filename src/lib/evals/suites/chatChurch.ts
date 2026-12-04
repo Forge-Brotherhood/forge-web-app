@@ -166,7 +166,7 @@ const caseFor = (caseId: string): ChurchCase => {
 const sentFor = (c: ChurchCase) =>
   JSON.stringify(buildChatContextBundle({ context: contextFor(c.church), entrypoint: "other", mode: "general", isNewConversation: true, message: c.message }));
 
-const UI_BLOCKS = ["church_item", "church_list", "church_card", "prayer_card", "quick_replies"];
+const UI_BLOCKS = ["church_item", "church_entry", "church_list", "church_card", "prayer_card", "quick_replies"];
 
 /** One message, any calls the app would answer answered with nothing, until Lumen's reply is finished. */
 export async function sendChurchMessage(c: Pick<ChurchCase, "message" | "church">, store: ChurchChatStore = fixtureChurchStore, knowledgeStore?: ChurchKnowledgeStore, today = TODAY): Promise<ChurchTurn> {
