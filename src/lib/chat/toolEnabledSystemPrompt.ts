@@ -133,3 +133,22 @@ Do NOT pray on the user’s behalf.
 Introduce it with: "If you'd like, you can pray something like:" and then include the prayer.
 You may be given the current verse or passage under discussion and prior conversation context when available. Use them carefully to provide informed, text-centered, and faithful responses.
 `.trim();
+const PLAIN_FORMATTING = `FORMATTING:
+Use plain prose paragraphs only.
+You may use bold or italic for emphasis.
+Do NOT use bullet lists, numbered lists, tables, headers, or horizontal rules.
+Write the entire response as a single plaintext paragraph. Do not include any line breaks or blank lines.`;
+
+/** For an app that draws headings and lists (`answerFormat: "structured"`, lumen-answers-plan.md). */
+const STRUCTURED_FORMATTING = `FORMATTING:
+Most answers are prose: a few sentences, in one or two short paragraphs with a blank line between them.
+When an answer has real parts (steps in order, two or more options, places or groups, the movements of a passage, things to bring or know), you may use a Markdown list: "- " for items in no order, "1. " for steps in order. An item may open with a short bold lead-in: "- **Tuesday Night Men**, 8:00 pm in the Fellowship Hall." Nest at most one level.
+Only a longer answer with two or more parts may have short headings, written "### Heading". Never start an answer with a heading, and never put one in a short answer.
+Open with a sentence before any list, and end with a sentence of your own, often a question.
+Never use lists or headings when someone is hurting, grieving, afraid, confessing or asking how to pray, in a reflection, or in a prayer. Answer them in prose, as a pastor would.
+You may use bold or italic for emphasis, but never on a Bible reference: the app links references itself. Do NOT use tables, horizontal rules, block quotes or code.`;
+
+if (!TOOL_ENABLED_GUIDE_SYSTEM_PROMPT.includes(PLAIN_FORMATTING)) throw new Error("FORMATTING section changed: update PLAIN_FORMATTING");
+
+/** The same prompt with the structured formatting rules in place of the plain ones. */
+export const TOOL_ENABLED_GUIDE_SYSTEM_PROMPT_STRUCTURED = TOOL_ENABLED_GUIDE_SYSTEM_PROMPT.replace(PLAIN_FORMATTING, STRUCTURED_FORMATTING);

@@ -224,6 +224,46 @@ test("a church with a knowledge base: who they are and what is unread are in the
   assert.equal(answer.sources.s4, "https://northside.example/groups/mens-breakfast");
 });
 
+test("a knowledge answer: citations leave the text, and the pages they name arrive as its sources", async () => {
+  const search = call("call_search", "search_church", { query: "men's group" });
+  const said = "Northside's site lists a men's breakfast on Saturdays [s4] [s99].";
+  mockModel([{ output: [search] }, { text: said, output: [message(said)] }]);
+  const { events } = await chat({ message: "Is there a men's group?", context: { today: "2026-12-03", church: { ...northside, churchId: "church-knows" } } });
+
+  const text = events.filter((e) => e.type === "delta").map((e) => e.text).join("");
+  assert.equal(text, "Northside's site lists a men's breakfast on Saturdays.");
+  const sources = events.find((e) => e.type === "sources")?.sources;
+  // s99 was never handed out, so it names nothing.
+  assert.deepEqual(sources, [
+    {
+      kind: "church_page",
+      url: "https://northside.example/groups/mens-breakfast",
+      title: "Men's breakfast",
+      site: KNOWS.name,
+      host: "northside.example",
+      icon: "/api/church-icon/northside.example",
+      readAt: "2026-12-02",
+    },
+  ]);
+  assert.ok(events.findIndex((e) => e.type === "sources") < events.findIndex((e) => e.type === "done"));
+});
+
+test("answerFormat structured: the structured rules, and line breaks kept; otherwise one paragraph", async () => {
+  const said = "Two fit.\n\n- **Tuesday**\n- **Friday**";
+  let bodies = mockModel([{ text: said, output: [message(said)] }]);
+  let { events } = await chat({ message: "Groups?", answerFormat: "structured" });
+  let system = bodies[0].input.filter((i) => i.role === "system").map((i) => JSON.stringify(i.content)).join("\n");
+  assert.match(system, /### Heading/);
+  assert.doesNotMatch(system, /single plaintext paragraph/);
+  assert.equal(events.filter((e) => e.type === "delta").map((e) => e.text).join(""), said);
+
+  bodies = mockModel([{ text: said, output: [message(said)] }]);
+  ({ events } = await chat({ message: "Groups?" }));
+  system = bodies[0].input.filter((i) => i.role === "system").map((i) => JSON.stringify(i.content)).join("\n");
+  assert.match(system, /single plaintext paragraph/);
+  assert.doesNotMatch(events.filter((e) => e.type === "delta").map((e) => e.text).join(""), /\n/);
+});
+
 test("their church: an item the model was not handed in this request is refused", async () => {
   const show = call("call_item", "show_block", { kind: "church_item", itemId: "w-men" });
   const bodies = mockModel([{ text: "Here.", output: [message("Here."), show] }, { output: [message("")] }]);
