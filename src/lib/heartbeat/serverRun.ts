@@ -2,6 +2,7 @@ import { applyBeat, outboxItemFor } from "@/lib/heartbeat/apply";
 import { DAY_MS, GRANT_DAYS, HEADS_UP_LATE_MS, HEADS_UP_WINDOW_MS, HOUR_MS, LEASE_MS, MAX_OUTBOX_ITEMS, RETRY } from "@/lib/heartbeat/config";
 import { BRIEF_COLLECTION, OUTBOX_COLLECTION, openJson, sealJson } from "@/lib/heartbeat/crypto";
 import type { ChurchChatStore } from "@/lib/church/chatChurch";
+import type { ChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import type { BriefKeyVault } from "@/lib/heartbeat/kms";
 import type { BeatModel } from "@/lib/heartbeat/model";
 import { sendHeartbeatPush, type PushCode, type PushDeps } from "@/lib/heartbeat/push";
@@ -37,6 +38,8 @@ export type RunDeps = {
   enabled: boolean;
   /** Where a brief's church is loaded from. Absent: beats see no church. */
   churchStore?: ChurchChatStore;
+  /** Where the church's knowledge pages are searched for the goals. Absent: beats see only church items. */
+  knowledgeStore?: ChurchKnowledgeStore;
   /** Stop starting new users after this long. */
   budgetMs?: number;
   /** Users processed at once. */
@@ -266,6 +269,7 @@ async function processUser(deps: RunDeps, kms: BriefKeyVault, user: Claimed, clo
       allowModel: () => deps.allowModel(userId, localDay),
       headsUp: sendAt !== null,
       churchStore: deps.churchStore,
+      knowledgeStore: deps.knowledgeStore,
     });
     counts = {
       staleness: output.meta.staleness,

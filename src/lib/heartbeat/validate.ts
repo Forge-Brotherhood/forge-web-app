@@ -41,6 +41,7 @@ import {
   ASSIGNMENT_LANGUAGE,
   ATTENDANCE_CLAIM,
   CHURCH_TIME_WORDS,
+  ONLY_ONE_CLAIM,
   DASHES,
   MILESTONE_WORD,
   NEUTRAL_NOTIFICATION_TEXT,
@@ -214,21 +215,27 @@ export async function validateBeat(args: {
   // Their church: the items handed to this beat, only when church news may be raised, and at most one church-led item in all.
   const church = decision.church;
   const churchItems = new Map<string, ChurchItemRow>(church.items.map((it) => [it.id, it]));
-  const handedOut: HandedOut = { church: { name: church.name ?? "", host: church.host ?? null }, items: churchItems };
-  const churchContext = church.canRaise ? { items: church.items, today, companions: church.companions } : undefined;
+  // Entries of its pages, by their stable key: only an invite may offer one, and its card is filled from it.
+  const churchEntries = new Map(church.entries.map((e) => [e.id, e]));
+  const handedOut: HandedOut = { church: { name: church.name ?? "", host: church.host ?? null }, items: churchItems, entries: churchEntries };
+  const churchContext = church.canRaise ? { items: church.items, today, companions: church.companions, entries: church.entries } : undefined;
   let churchLed = 0;
-  /** Why a church-led item cannot be offered, or null. */
+  /** Why a church-led item or entry cannot be offered, or null. */
   const churchDrop = (type: string | undefined, itemId: string): string | null =>
     !church.canRaise
       ? "church_not_now"
       : churchLed >= 1
         ? "church_one_per_beat"
-        : !churchItems.has(itemId)
+        : !churchItems.has(itemId) && !(type === "invite" && churchEntries.has(itemId))
           ? "church_item_not_handed"
           : type !== "invite" && type !== "companion" && (!type || !OCCASION_TYPES.has(type))
             ? "occasion_not_for_type"
             : null;
-  const occasionOf = (itemId: string) => ({ itemId, line: occasionLine(churchItems.get(itemId)!, handedOut.church.name).slice(0, 200) });
+  const occasionOf = (itemId: string) => {
+    const entry = churchEntries.get(itemId);
+    const line = entry ? `For ${entry.title} at ${handedOut.church.name}` : occasionLine(churchItems.get(itemId)!, handedOut.church.name);
+    return { itemId, line: line.slice(0, 200) };
+  };
 
   const notifyFor = (state: GoalState, text: string, at: Date, what: string): { at: string; text: string } | null => {
     const date = localParts(at, tz).date;
@@ -384,7 +391,7 @@ export async function validateBeat(args: {
     }
 
     // A post that goes with their church: one per beat, an item handed to this beat, and a reading of that item's own passage.
-    const churchItemId = type === "invite" || type === "companion" ? String(payload?.itemId ?? "") : p.occasion?.itemId;
+    const churchItemId = type === "invite" || type === "companion" ? String(payload?.itemId ?? payload?.entryId ?? "") : p.occasion?.itemId;
     const isChurchLed = churchItemId !== undefined;
     if (isChurchLed) {
       const why =
@@ -450,6 +457,8 @@ export async function validateBeat(args: {
                             ? "church_when_in_message"
                             : isChurchLed && ATTENDANCE_CLAIM.test(message)
                               ? "church_attendance"
+                            : isChurchLed && church.partial && ONLY_ONE_CLAIM.test(message)
+                              ? "church_only_one"
                           : decision.staleness !== "fresh" && RECENCY_WORDS.test(message)
                             ? "recency_when_stale"
                             : null;

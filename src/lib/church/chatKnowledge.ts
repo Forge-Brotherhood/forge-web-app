@@ -23,8 +23,8 @@ export type ChurchKnowledge = { readAt: Date; whoTheyAre: string | null; coverag
 
 /** Where the tools read the knowledge base; tests and evals pass their own. */
 export type ChurchKnowledgeStore = {
-  /** The chunks nearest the query, nearest first, with their page's file. */
-  nearest: (churchId: string, query: string, take: number) => Promise<Array<{ file: string; text: string }>>;
+  /** The chunks nearest the query, nearest first, with their page's file and cosine similarity (1 is the same). */
+  nearest: (churchId: string, query: string, take: number) => Promise<Array<{ file: string; text: string; similarity?: number }>>;
   /** The church's pages; with `files`, only those. */
   pages: (churchId: string, files?: string[]) => Promise<Array<{ file: string; markdown: string }>>;
   /** The source pages cited, by ref. */
@@ -194,8 +194,8 @@ export const prismaChurchKnowledgeStore: ChurchKnowledgeStore = {
   nearest: async (churchId, query, take) => {
     const { vectors } = await embedTexts([query]);
     const vector = `[${vectors[0].join(",")}]`;
-    return prisma.$queryRaw<Array<{ file: string; text: string }>>(Prisma.sql`
-      SELECT p."file", c."text"
+    return prisma.$queryRaw<Array<{ file: string; text: string; similarity: number }>>(Prisma.sql`
+      SELECT p."file", c."text", 1 - (c."embedding" <=> ${vector}::vector) AS "similarity"
       FROM "ChurchPageChunk" c JOIN "ChurchPage" p ON p."id" = c."pageId"
       WHERE p."churchId" = ${churchId}
       ORDER BY c."embedding" <=> ${vector}::vector

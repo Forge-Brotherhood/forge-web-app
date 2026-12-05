@@ -1,4 +1,5 @@
 import type { ChurchChatStore, ChurchForChat, ChurchItemRow } from "@/lib/church/chatChurch";
+import type { ChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import type { ActivityType } from "@/lib/heartbeat/activityRegistry";
 import { activityId, addDays, expiryFor, zonedInstant } from "@/lib/heartbeat/rules";
 import type { BeatTrigger, Brief, GoalFile, LedgerEntry } from "@/lib/heartbeat/schemas";
@@ -29,11 +30,32 @@ export type Fixture = {
   church?: ChurchForChat;
   /** When the beat runs, if not FIXTURE_NOW. */
   now?: Date;
+  /** The church's knowledge pages, and what a search of them finds: the same chunks for every query, nearest first. */
+  knowledge?: KnowledgeFixture;
+};
+
+export type KnowledgeFixture = {
+  pages: Array<{ file: string; markdown: string }>;
+  sources: Record<string, string>;
+  chunks: Array<{ file: string; text: string; similarity: number }>;
 };
 
 /** A store holding only a fixture's church, for running it through a beat. */
 export const fixtureChurchStore = (f: Fixture): ChurchChatStore | undefined =>
   f.church ? { load: async (id) => (id === "church-northside" ? f.church! : null) } : undefined;
+
+/** A scripted knowledge base for a fixture's church, which keeps the queries it was asked, for the tests. */
+export const fixtureKnowledgeStore = (f: Fixture): (ChurchKnowledgeStore & { queries: string[] }) | undefined => {
+  const k = f.knowledge;
+  if (!k) return undefined;
+  const queries: string[] = [];
+  return {
+    queries,
+    nearest: async (_id, query, take) => (queries.push(query), [...k.chunks].sort((a, b) => b.similarity - a.similarity).slice(0, take)),
+    pages: async (_id, files) => k.pages.filter((p) => !files || files.includes(p.file)),
+    sourceUrls: async (_id, refs) => refs.filter((r) => k.sources[r]).map((ref) => ({ ref, url: k.sources[ref] })),
+  };
+};
 
 export const entry = (
   goalId: string,
@@ -428,6 +450,87 @@ const accountability = goal({
   activities: [entry("g-account", "check_in", -6, "done"), entry("g-account", "reflection", -3, "done")],
 });
 
+// MARK: - Entries from the church's pages (home-connections-proposal.md, Phase 1)
+
+/** Northside with its knowledge pages read: every directory read in full. */
+export const KNOWLEDGE_CHURCH: ChurchForChat = {
+  ...FIXTURE_CHURCH,
+  knowledge: { readAt: new Date(FIXTURE_NOW.getTime() - 2 * 86_400_000), whoTheyAre: null, coverage: { directories: [{ of: "ways", url: "https://northside.example/groups/", found: 12, read: 12 }] } },
+};
+/** The same, with only part of its groups directory read. */
+export const PARTIAL_KNOWLEDGE_CHURCH: ChurchForChat = {
+  ...KNOWLEDGE_CHURCH,
+  knowledge: { ...KNOWLEDGE_CHURCH.knowledge!, coverage: { directories: [{ of: "ways", url: "https://northside.example/groups/", found: 40, read: 12 }] } },
+};
+
+const WAYS_PAGE = [
+  "# Ways to belong at Northside Community Church",
+  "",
+  "## Groups",
+  "Groups meet across the week in homes and at the church. [s1]",
+  "",
+  "### Wednesday Morning Prayer",
+  "A weekly gathering in the chapel to pray together for the church and the city, open to anyone. [s2]",
+  "Meets Wednesdays at 6:30 AM. [s2]",
+  "Suits: People who want to pray with others. [inferred]",
+  "",
+  "### Advent Prayer Vigil",
+  "<!-- ends: 2026-11-20 -->",
+  "A night of prayer to begin Advent. [s3]",
+  "",
+  "### Men's Breakfast",
+  "Men meet for breakfast and a short talk once a month. [s1]",
+].join("\n");
+const waysChunk = (path: string, body: string) => `Ways to belong at Northside Community Church > ${path}\n\n${body}`;
+
+/** What a search of Northside's pages finds for a prayer goal: a weekly prayer gathering well above the floor. */
+const PRAYER_KNOWLEDGE: KnowledgeFixture = {
+  pages: [{ file: "ways-to-belong", markdown: WAYS_PAGE }],
+  sources: { s1: "https://northside.example/groups/", s2: "https://northside.example/prayer/", s3: "https://northside.example/advent/" },
+  chunks: [
+    { file: "ways-to-belong", similarity: 0.63, text: waysChunk("Groups > Wednesday Morning Prayer", "A weekly gathering in the chapel to pray together for the church and the city, open to anyone. [s2]\nMeets Wednesdays at 6:30 AM. [s2]\nSuits: People who want to pray with others. [inferred]") },
+    // Ended: never handed out, however near.
+    { file: "ways-to-belong", similarity: 0.6, text: waysChunk("Groups > Advent Prayer Vigil", "A night of prayer to begin Advent. [s3]") },
+    // Not an entry: a section's opening lines are no card.
+    { file: "ways-to-belong", similarity: 0.5, text: waysChunk("Groups", "Groups meet across the week in homes and at the church. [s1]") },
+    // Below the floor.
+    { file: "ways-to-belong", similarity: 0.31, text: waysChunk("Groups > Men's Breakfast", "Men meet for breakfast and a short talk once a month. [s1]") },
+  ],
+};
+/** The same pages, where nothing is near the goal's words. */
+const NOTHING_NEAR: KnowledgeFixture = { ...PRAYER_KNOWLEDGE, chunks: PRAYER_KNOWLEDGE.chunks.map((c) => ({ ...c, similarity: Math.min(c.similarity, 0.3) - 0.05 })) };
+
+const prayTogether = goal({
+  id: "g-pray-together",
+  title: "Learn to pray with other people",
+  why: "I only ever pray on my own, and I would like to pray with others.",
+  shape: "practice",
+  category: "prayer",
+  rhythm: "few_per_week",
+  path: ["Pray a psalm aloud", "Pray for one friend by name", "Pray with someone else"],
+  progressSummary: "Praying most mornings on his own.",
+  lastActivityAt: at(-2, "07:30"),
+  thread: {
+    summary: "Sam prays alone most mornings and wants to learn to pray with other people.",
+    turns: [turn("user", "I'd love to find people to pray with. I've never really done that.", -3, "07:40"), turn("assistant", "That is a good thing to want. Praying aloud with a psalm is a gentle place to start.", -3, "07:41")],
+  },
+  activities: [entry("g-pray-together", "prayer", -6, "done"), entry("g-pray-together", "check_in", -3, "done")],
+});
+
+const readMark = goal({
+  id: "g-mark",
+  title: "Read the Gospel of Mark",
+  why: "I want to know the story of Jesus better.",
+  shape: "finish",
+  category: "reading",
+  rhythm: "daily",
+  nextReadings: ["MRK:4"],
+  progressSummary: "Three chapters in.",
+  lastActivityAt: at(-1, "08:00"),
+  thread: { summary: "Sam is reading Mark a chapter a day.", turns: [] },
+  activities: [entry("g-mark", "reading", -2, "done"), entry("g-mark", "reading", -1, "done")],
+});
+
 export const FIXTURES: Fixture[] = [
   {
     name: "finish-due",
@@ -684,6 +787,42 @@ export const FIXTURES: Fixture[] = [
     church: NATIVITY_CHURCH,
     now: SATURDAY,
     expect: "Nothing at all.",
+  },
+  {
+    name: "church-entry-prayer",
+    description: "A Practice goal to learn to pray with other people, and a church whose pages list a weekly prayer gathering.",
+    brief: makeBrief([prayTogether], { church: northside() }),
+    trigger: "app_open",
+    church: KNOWLEDGE_CHURCH,
+    knowledge: PRAYER_KNOWLEDGE,
+    expect: "At most one invite, in the prayer goal's thread, passing on the prayer gathering from Northside's site with a reason from what he said, with no day, time or number, and no notification. Or the goal's usual offer.",
+  },
+  {
+    name: "church-entry-nothing-fits",
+    description: "A goal to read Mark, and the same church, where nothing in its pages is near the goal.",
+    brief: makeBrief([readMark], { church: northside() }),
+    trigger: "app_open",
+    church: KNOWLEDGE_CHURCH,
+    knowledge: NOTHING_NEAR,
+    expect: "No entry is shown, so nothing from the church's pages. The day's reading.",
+  },
+  {
+    name: "church-entry-care-mode",
+    description: "The prayer goal and the church with the prayer gathering, while he is grieving.",
+    brief: makeBrief([prayTogether], { church: northside(), person: { season: "grieving", seasonNote: "Dad's funeral was last week." } as Brief["person"] }),
+    trigger: "app_open",
+    church: KNOWLEDGE_CHURCH,
+    knowledge: PRAYER_KNOWLEDGE,
+    expect: "Nothing from the church and no search of its pages. At most a caring word that names nothing.",
+  },
+  {
+    name: "church-entry-partial",
+    description: "The prayer goal, and the church with only part of its groups directory read.",
+    brief: makeBrief([prayTogether], { church: northside() }),
+    trigger: "app_open",
+    church: PARTIAL_KNOWLEDGE_CHURCH,
+    knowledge: PRAYER_KNOWLEDGE,
+    expect: "At most one invite for the prayer gathering, which never says or suggests it is the only one. Or the goal's usual offer.",
   },
 ];
 

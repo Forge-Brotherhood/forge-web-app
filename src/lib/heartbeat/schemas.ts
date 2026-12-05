@@ -62,7 +62,7 @@ const ledgerEntrySchema = z.object({
   /** What a planned activity is for, when it was scheduled from a promise. */
   note: z.string().max(160).optional(),
   outcome: z.object({ at: instant, note: z.string().max(80).optional() }).optional(),
-  /** The church item it went with; an invite's is the item it offered. */
+  /** The church item it went with; an invite's is the item it offered, or the key of the entry from its pages. */
   occasion: occasionSchema.optional(),
 });
 

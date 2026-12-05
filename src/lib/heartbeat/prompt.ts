@@ -127,7 +127,7 @@ const SUNDAY_NOTE: Record<Decision["church"]["sunday"], string> = {
 /** Only when this beat may raise church news: their church's items and the rules for them. Otherwise nothing of their church is shown. */
 const churchSection = (brief: Brief, decision: Decision): string[] => {
   const church = decision.church;
-  if (!church.canRaise || (!church.items.length && !church.companions.length)) return [];
+  if (!church.canRaise || (!church.items.length && !church.companions.length && !church.entries.length)) return [];
   const items = church.items.map((it) =>
     JSON.stringify({
       itemId: it.id,
@@ -145,8 +145,17 @@ const churchSection = (brief: Brief, decision: Decision): string[] => {
     "",
     `CHURCH: their home church is ${church.name}${brief.church?.involvement ? `; in their words: "${brief.church.involvement}"` : ""}. What its public website lists, not yet raised with them:`,
     ...items,
+    ...(church.entries.length
+      ? [
+          `From its pages, found by searching with a goal's own title and why. An entry may be offered only by the invite type (payload {"entryId"}), only in the thread of the goal it was found for, and only when it answers what that goal says they want; its lines are the church's own words and the card shows them:`,
+          ...church.entries.map((e) => JSON.stringify({ entryId: e.id, foundForGoalId: e.goalId, title: e.title, lines: e.lines })),
+        ]
+      : []),
+    ...(church.partial
+      ? ["Its lists of groups and events are only partly read so far: never say or suggest that anything is the only one of its kind, or all there is."]
+      : []),
     `SUNDAY: ${SUNDAY_NOTE[church.sunday]}${church.nextMessageId ? ` The next message is itemId ${church.nextMessageId}.` : ""}${church.latestMessageId ? ` The latest message is itemId ${church.latestMessageId}.` : ""}`,
-    "Having church news is not a reason to post. Only if a post you would make anyway fits one of these items, or an item answers something the person has said they want, you may give that post \"occasion\": {\"itemId\"} (a reading must read one of that item's passages, by its key), or post the invite type for an event still ahead or a way to get involved. At most one church item in this whole answer. A post that goes with the church never has a notify, and holds no date, time, number or day of the week, and no \"today\", \"tomorrow\" or \"this Sunday\": the card carries when. Speak of the church, never of them going: never say or suggest they went, will go or missed anything. Pass it on with its source (\"" + church.name + "'s site lists...\"). Never grade a sermon, never raise giving, and name ministries, not people.",
+    "Having church news is not a reason to post. Only if a post you would make anyway fits one of these items, or an item answers something the person has said they want, you may give that post \"occasion\": {\"itemId\"} (a reading must read one of that item's passages, by its key), or post the invite type for an event still ahead or a way to get involved. At most one church item or entry in this whole answer. A post that goes with the church never has a notify, and holds no date, time, number or day of the week, and no \"today\", \"tomorrow\" or \"this Sunday\": the card carries when. Speak of the church, never of them going: never say or suggest they went, will go or missed anything. Pass it on with its source (\"" + church.name + "'s site lists...\"). Never grade a sermon, never raise giving, and name ministries, not people.",
   ];
 };
 
