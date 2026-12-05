@@ -39,3 +39,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 /lib/generated/prisma
+
+# heartbeat lab (scripts/heartbeat-lab.ts): reports, remembered portraits, and private samples
+/scripts/heartbeat-lab/runs/
+/scripts/heartbeat-lab/samples/*/portrait.md
+/scripts/heartbeat-lab/samples/my-*/
