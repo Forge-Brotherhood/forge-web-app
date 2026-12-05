@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { prisma } from "@/lib/prisma";
-import { deleteRecords, getKeyCheck, listRecords, putRecords, registerKeyCheck, wipeVault } from "./vaultStore";
+import {
+  deleteRecords,
+  getHomeBundle,
+  getKeyCheck,
+  listRecords,
+  putRecords,
+  registerKeyCheck,
+  wipeVault,
+} from "./vaultStore";
 
 const users = { a: "", b: "" };
 
@@ -70,4 +78,45 @@ test("deleting without ids clears the collection; wiping removes everything and 
   assert.deepEqual(await list(users.a, { collection: "highlight" }), []);
   assert.equal(await getKeyCheck(users.a), null);
   assert.equal((await list(users.b, { collection: "note" })).length, 1, "another account is untouched");
+});
+
+test("Home's bundle holds the key check and the pages Home reads, and nothing of another account's", async () => {
+  assert.deepEqual(await getHomeBundle(users.a), {
+    keyCheck: null,
+    goals: [],
+    activities: [],
+    generalThread: [],
+    lifeContext: [],
+    readingSegments: [],
+  });
+
+  await registerKeyCheck(users.a, "c".repeat(32));
+  const activities = Array.from({ length: 201 }, (_, i) => ({ collection: "activity", id: `a${i}`, ciphertext: `act${i}` }));
+  for (let start = 0; start < activities.length; start += 100) {
+    await putRecords(users.a, { records: activities.slice(start, start + 100) });
+  }
+  await putRecords(users.a, {
+    records: [
+      { collection: "goal", id: "g1", ciphertext: "goal" },
+      { collection: "chat_session", id: "general", ciphertext: "general" },
+      { collection: "chat_session", id: "other", ciphertext: "other" },
+      { collection: "life_context", id: "l1", ciphertext: "church" },
+      { collection: "reading_segment", id: "s1", ciphertext: "segment" },
+      { collection: "note", id: "n1", ciphertext: "note" },
+    ],
+  });
+  await putRecords(users.b, { records: [{ collection: "goal", id: "g1", ciphertext: "b-goal" }] });
+
+  const bundle = await getHomeBundle(users.a);
+  assert.equal(bundle.keyCheck, "c".repeat(32));
+  assert.deepEqual(bundle.goals.map((r) => r.ciphertext), ["goal"]);
+  assert.deepEqual(bundle.generalThread.map((r) => r.ciphertext), ["general"]);
+  assert.deepEqual(bundle.lifeContext.map((r) => r.ciphertext), ["church"]);
+  assert.deepEqual(bundle.readingSegments.map((r) => r.ciphertext), ["segment"]);
+  assert.equal(bundle.activities.length, 200, "the 200 most recently changed, as the app reads them");
+  assert.deepEqual(
+    bundle.activities,
+    await listRecords(users.a, { collection: "activity", limit: 200, offset: 0 }),
+    "the same page /api/vault/records returns"
+  );
 });
