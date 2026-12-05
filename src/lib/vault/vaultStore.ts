@@ -85,6 +85,24 @@ export async function listRecords(userId: string, query: z.infer<typeof listReco
   return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() }));
 }
 
+/**
+ * What the app's Home reads as it opens, in one response: the key check and the same pages of
+ * records the app would otherwise ask `/api/vault/records` for one by one. Still only ciphertext.
+ */
+export async function getHomeBundle(userId: string) {
+  const page = (collection: string, limit: number, id?: string) =>
+    listRecords(userId, { collection, id, limit, offset: 0 });
+  const [keyCheck, goals, activities, generalThread, lifeContext, readingSegments] = await Promise.all([
+    getKeyCheck(userId),
+    page("goal", 500),
+    page("activity", 200),
+    page("chat_session", 1, "general"),
+    page("life_context", 500),
+    page("reading_segment", 500),
+  ]);
+  return { keyCheck, goals, activities, generalThread, lifeContext, readingSegments };
+}
+
 export async function putRecords(userId: string, input: z.infer<typeof putRecordsSchema>): Promise<void> {
   await prisma.$transaction(
     input.records.map((r) => {
