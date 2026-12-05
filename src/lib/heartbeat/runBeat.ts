@@ -1,5 +1,6 @@
-import { loadBeatChurch } from "@/lib/church/beatChurch";
+import { findBeatEntries, loadBeatChurch } from "@/lib/church/beatChurch";
 import type { ChurchChatStore } from "@/lib/church/chatChurch";
+import type { ChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import { BEAT_SYSTEM_PROMPT, renderBeatInput } from "@/lib/heartbeat/prompt";
 import type { BeatModel } from "@/lib/heartbeat/model";
 import { composeHeadsUp } from "@/lib/heartbeat/headsUpText";
@@ -35,6 +36,8 @@ export async function runBeat(
     headsUp?: boolean;
     /** Where the brief's church is loaded from. Absent: the beat sees no church. */
     churchStore?: ChurchChatStore;
+    /** Where the church's knowledge pages are searched for the goals. Absent: the beat sees only its items. */
+    knowledgeStore?: ChurchKnowledgeStore;
   }
 ): Promise<BeatOutput> {
   // A church that cannot be loaded is a beat without church news, never a failed beat.
@@ -51,6 +54,13 @@ export async function runBeat(
       pre.push({ what: "model", code: "daily_limit" });
     } else {
       modelCalled = true;
+      // The church's pages are searched only for a call already being made, while church news may be
+      // raised, and only for goals a post could still go to. A failed search is a beat without entries.
+      const open = decision.goals.filter((s) => !s.quiet && !s.postedToday && !s.recentContact && !s.weekdayBlocked).map((s) => s.goal.id);
+      if (church?.searchable && options.knowledgeStore && decision.church.canRaise && decision.canPost && decision.mode === "normal" && open.length) {
+        const today = decision.today.date;
+        decision.church.entries = await findBeatEntries(brief, open, { name: church.name, host: church.host }, today, options.knowledgeStore).catch(() => []);
+      }
       try {
         raw = await options.callModel({ system: BEAT_SYSTEM_PROMPT, user: renderBeatInput(brief, decision, now), userId: options.userId });
       } catch {

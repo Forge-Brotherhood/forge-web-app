@@ -62,6 +62,10 @@ export const CHURCH_TIME_WORDS =
 export const ATTENDANCE_CLAIM =
   /\b(you (?:were there|went|attended|missed|heard|weren'?t there|didn'?t (?:go|make it)|made it|sat in)|were you there|when you go|before you go|after you go|see you there|in the service|at the service|at church|in church)\b/i;
 
+/** Saying or suggesting something is the only one of its kind, or all there is: not true to say while the church's pages are only partly read. */
+export const ONLY_ONE_CLAIM =
+  /\b(the only|only one|one and only|no other|nothing else|none other|anywhere else|all (?:the|of the) (?:groups|gatherings|classes|events|ministries)|every (?:group|gathering|class|event|ministry))\b/i;
+
 const BOOK_NAMES = Object.keys(BOOK_NAME_TO_CODE)
   .map((name) => name.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(" Of ", " of "))
   .sort((a, b) => b.length - a.length)

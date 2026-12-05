@@ -1,4 +1,4 @@
-import type { BeatChurch } from "@/lib/church/beatChurch";
+import type { BeatChurch, BeatEntry } from "@/lib/church/beatChurch";
 import type { GoalRhythm } from "@/lib/goals/goalTypes";
 import { ACTIVITY_REGISTRY, NOTE_PREFIX, excerptKey, type ActivityType } from "@/lib/heartbeat/activityRegistry";
 import { HEADS_UP_AHEAD_MINUTES, HEADS_UP_WINDOW_MS } from "@/lib/heartbeat/config";
@@ -400,6 +400,10 @@ export type ChurchState = {
   latestMessageId?: string;
   /** Series a companion study may be offered for. Empty unless `canRaise`. */
   companions: BeatChurch["companions"];
+  /** Entries of its pages found for the goals, filled in only when the model is called. Empty unless `canRaise`. */
+  entries: BeatEntry[];
+  /** Its directories are only partly read: no post may call anything the only one. */
+  partial: boolean;
 };
 
 /** The general conversation's id in activity ids (general:<type>:<date>) and in the beat's own bookkeeping. */
@@ -454,7 +458,7 @@ export const churchState = (brief: Brief, church: BeatChurch | null, today: Loca
             ? "raised_recently"
             : undefined;
   return why
-    ? { canRaise: false, why, sunday, items: [], companions: [] }
+    ? { canRaise: false, why, sunday, items: [], companions: [], entries: [], partial: false }
     : {
         canRaise: true,
         sunday,
@@ -464,6 +468,8 @@ export const churchState = (brief: Brief, church: BeatChurch | null, today: Loca
         ...(church!.nextMessageId ? { nextMessageId: church!.nextMessageId } : {}),
         ...(church!.latestMessageId ? { latestMessageId: church!.latestMessageId } : {}),
         companions: church!.companions,
+        entries: [],
+        partial: church!.partial,
       };
 };
 

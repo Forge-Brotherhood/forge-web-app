@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CaseRun, EvalCheck, EvalSuite } from "@/lib/evals/types";
-import { FIXTURES, FIXTURE_NOW, fixtureChurchStore, type Fixture } from "@/lib/heartbeat/fixtures";
+import { FIXTURES, FIXTURE_NOW, fixtureChurchStore, fixtureKnowledgeStore, type Fixture } from "@/lib/heartbeat/fixtures";
 import { BEAT_MODEL, callBeatModel, type BeatModel } from "@/lib/heartbeat/model";
 import { BEAT_SYSTEM_PROMPT, renderBeatInput } from "@/lib/heartbeat/prompt";
 import { decide } from "@/lib/heartbeat/rules";
@@ -82,6 +82,7 @@ export async function runHeartbeatCase(f: Fixture, callModel: BeatModel): Promis
     trigger: f.trigger,
     callModel: async (input) => (raw = await callModel(input)),
     churchStore: fixtureChurchStore(f),
+    knowledgeStore: fixtureKnowledgeStore(f),
   });
   return { output: describeBeat(output), raw, checks: beatChecks(output), gradable: output.meta.modelCalled };
 }

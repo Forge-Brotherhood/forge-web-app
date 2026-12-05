@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuth } from "@/lib/auth";
+import { prismaChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import { prismaChurchChatStore } from "@/lib/church/churchStore";
 import { appNow } from "@/lib/devClock";
 import { heartbeatModelAllowed } from "@/lib/heartbeat/dailyCap";
@@ -34,6 +35,7 @@ export async function POST(request: NextRequest) {
       userId: authResult.userId,
       allowModel: () => heartbeatModelAllowed(isPlusAccount)(authResult.userId, day),
       churchStore: prismaChurchChatStore,
+      knowledgeStore: prismaChurchKnowledgeStore,
     });
 
     console.info(

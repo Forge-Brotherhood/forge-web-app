@@ -21,7 +21,7 @@ const store = (church = FIXTURE_CHURCH): ChurchChatStore & { loads: string[] } =
   const loads: string[] = [];
   return { loads, load: async (id) => (loads.push(id), id === "church-northside" ? church : null) };
 };
-const beatChurch = (over: Partial<BeatChurch> = {}): BeatChurch => ({ name: "Northside", host: null, stale: false, items: [], nextPassageKnown: true, latestKnown: true, companions: [], ...over });
+const beatChurch = (over: Partial<BeatChurch> = {}): BeatChurch => ({ name: "Northside", host: null, stale: false, items: [], nextPassageKnown: true, latestKnown: true, companions: [], searchable: false, partial: false, ...over });
 const localAt = (day: string, clock: string) => localParts(zonedInstant(day, clock, TIME_ZONE), TIME_ZONE);
 
 // MARK: - churchState

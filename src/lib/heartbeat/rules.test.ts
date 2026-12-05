@@ -139,6 +139,11 @@ test("rules first: which fixtures need the model at all", () => {
     "church-nativity-general": false,
     "church-nativity-luke-goal": false,
     "church-nativity-care": false,
+    // Entries from the church's pages never call the model either: these need it for the goal (or a caring word).
+    "church-entry-prayer": true,
+    "church-entry-nothing-fits": true,
+    "church-entry-care-mode": true,
+    "church-entry-partial": true,
   });
   assert.equal(decide(fixture("grieving").brief, FIXTURE_NOW, "app_open").mode, "care");
   assert.equal(decide(fixture("stale-9-days").brief, FIXTURE_NOW, "app_open").mode, "gentle");

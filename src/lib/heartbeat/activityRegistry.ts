@@ -18,6 +18,7 @@ type ShowBlockArgs = { kind: GuideBlockKind } & Record<string, unknown>;
  * brief schema, because the schema is built from this registry's type names.
  */
 export type GoalFile = GoalText & {
+  id: string;
   path: string[];
   nextReadings?: string[];
   completions?: Array<{ id: string; kind: "path_step" | "book"; label: string; at: string }>;
@@ -31,7 +32,13 @@ export type GoalFile = GoalText & {
 export type ActivityContext = {
   goal: GoalFile;
   brief: { pulse: { passagesRead: string[] } };
-  church?: { items: Array<{ id: string; kind: string; startsAt: string | null }>; today: string; companions?: Array<{ itemId: string }> };
+  church?: {
+    items: Array<{ id: string; kind: string; startsAt: string | null }>;
+    today: string;
+    companions?: Array<{ itemId: string }>;
+    /** Entries of the church's pages, each found for one goal. */
+    entries?: Array<{ id: string; goalId: string }>;
+  };
 };
 
 export type ActivityDefinition = {
@@ -254,16 +261,21 @@ export const ACTIVITY_REGISTRY = {
   invite: define({
     serves: ["finish", "practice", "learn", "grow"],
     guidance:
-      "Only when the CHURCH section is shown. Passes on one thing at their church that fits what the person has said they want: an event still ahead or a way to get involved, by its itemId. One or two plain sentences that tie it to what they said, as a fact about the church with its source (\"Northside's site lists...\"). An invitation only: no deadline, no date or day, no \"you should\", no task word, and nothing about whether they go.",
+      "Only when the CHURCH section is shown. Passes on one thing at their church that fits what the person has said they want: an event still ahead or a way to get involved, by its itemId, or an entry from its pages, by its entryId and only in the thread of the goal it was found for. One or two plain sentences that tie it to what they said in that goal, as a fact about the church with its source (\"Northside's site lists...\"). An invitation only: no deadline, no date or day, no \"you should\", no task word, and nothing about whether they go.",
     doneWhen: "The person opens it or answers Not for me.",
     expiresAfterDays: 2,
     plannable: false,
-    payload: z.object({ itemId: z.string().trim().min(1).max(64) }),
-    payloadHint: '{"itemId": "an itemId from the CHURCH section"}',
-    card: ({ payload }) => ({ kind: "church_item", itemId: payload.itemId }),
-    // An event still ahead, or a way to get involved with no date.
-    check: (payload, { church }) => {
+    payload: z.union([z.object({ itemId: z.string().trim().min(1).max(64) }), z.object({ entryId: z.string().trim().min(1).max(64) })]),
+    payloadHint: '{"itemId": "an itemId from the CHURCH section"} or {"entryId": "an entryId from the CHURCH section"}',
+    card: ({ payload }) => ("itemId" in payload ? { kind: "church_item", itemId: payload.itemId } : { kind: "church_entry", entryId: payload.entryId }),
+    // An event still ahead, or a way to get involved with no date; or an entry found for this goal.
+    check: (payload, { goal, church }) => {
       if (!church) return "church_not_now";
+      if (!("itemId" in payload)) {
+        const entry = church.entries?.find((e) => e.id === payload.entryId);
+        if (!entry) return "church_entry_not_handed";
+        return entry.goalId === goal.id ? null : "church_entry_other_goal";
+      }
       const item = church.items.find((it) => it.id === payload.itemId);
       if (!item) return "church_item_not_handed";
       if (item.kind === "event") return item.startsAt && item.startsAt.slice(0, 10) >= church.today ? null : "invite_event_not_ahead";
