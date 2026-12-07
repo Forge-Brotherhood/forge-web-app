@@ -3,6 +3,8 @@ import { start } from "workflow/api";
 import { z } from "zod";
 import { dueRefreshes, failStaleRuns, finishRun, openFirstRead, openRefresh } from "@/lib/church/knowledge/store";
 import { firstRead, refresh } from "@/lib/church/knowledge/workflow";
+import { backfillTowns, deleteExpiredTownItems, dueTowns, failStaleTownRuns, openTownRun, prismaTownStore } from "@/lib/guide/town/store";
+import { townGather } from "@/lib/guide/town/workflow";
 import { isCronAuthorized } from "@/lib/heartbeat/cronAuth";
 import { appNow } from "@/lib/devClock";
 
@@ -12,6 +14,9 @@ export const dynamic = "force-dynamic";
 const bodySchema = z.object({ churchId: z.string().min(1), layer: z.enum(["teaching", "ways", "foundations"]).optional() });
 // Refreshes started per hourly call; past the app's 4 run slots they wait their turn in the Workflow.
 const REFRESHES_PER_CALL = 20;
+// Town gathers started per hourly call (heartbeat-agent-contract.md §12); past the 2 town slots they wait.
+const TOWNS_PER_CALL = 10;
+const TOWN_BACKFILL_PER_CALL = 50;
 
 // GET /api/cron/church-knowledge
 // Hourly. Starts a refresh of each church's most overdue layer (church-knowledge-phase1-plan.md §5),
@@ -41,11 +46,42 @@ export async function GET(request: NextRequest) {
       }
     }
     console.info(JSON.stringify({ tag: "api.cron.church-knowledge", event: "refreshes", ...summary }));
-    return NextResponse.json(summary, { headers: { "Cache-Control": "no-store" } });
+    const towns = process.env.GUIDE_AGENT_ENABLED === "true" ? await startTownGathers() : null;
+    return NextResponse.json({ ...summary, ...(towns ? { towns } : {}) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error(JSON.stringify({ tag: "api.cron.church-knowledge", event: "refreshes-failed", error: error instanceof Error ? error.name : "unknown", ...summary }));
     return NextResponse.json({ error: "Refreshes failed" }, { status: 500 });
   }
+}
+
+/**
+ * The town store's hourly work, only while the guide agent is switched on: towns for churches that have
+ * none, past finds deleted, dead runs failed, and a weekly gather started for each town that is due.
+ */
+async function startTownGathers() {
+  const now = appNow();
+  const t = { backfilled: 0, expired: 0, stale: 0, due: 0, started: 0, skipped: 0, failed: 0 };
+  t.backfilled = (await backfillTowns(TOWN_BACKFILL_PER_CALL)).set;
+  t.expired = await deleteExpiredTownItems(now);
+  t.stale = await failStaleTownRuns(now);
+  const due = await dueTowns(now, TOWNS_PER_CALL);
+  t.due = due.length;
+  for (const townId of due) {
+    const runId = await openTownRun(townId);
+    if (!runId) {
+      t.skipped++;
+      continue;
+    }
+    try {
+      await start(townGather, [runId]);
+      t.started++;
+    } catch (error) {
+      await prismaTownStore.finish(runId, "failed", [`start: ${error instanceof Error ? error.name : "error"}`]);
+      t.failed++;
+    }
+  }
+  console.info(JSON.stringify({ tag: "api.cron.church-knowledge", event: "towns", ...t }));
+  return t;
 }
 
 // POST /api/cron/church-knowledge  { churchId, layer? }

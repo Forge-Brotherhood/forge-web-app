@@ -647,8 +647,12 @@ model Church {
   knowledgeSources ChurchSource[]
   knowledgePages   ChurchPage[]
   knowledgeRuns    ChurchKnowledgeRun[]
+  /// The town its address is in (heartbeat-agent-contract.md §12), set when the church is resolved.
+  townId           String?
+  town             Town?                @relation(fields: [townId], references: [id], onDelete: SetNull)
 
   @@index([status, lastWantedAt])
+  @@index([townId])
 }
 
 /// One thing a church is teaching or doing (a ContextItem, plan §2).
@@ -796,4 +800,92 @@ model GuideGrant {
   updatedAt        DateTime @updatedAt
 
   @@index([expiresAt])
+}
+
+// ---------- Guide: town workstream ----------
+// What is on in a church's town (heartbeat-agent-contract.md §12): found by a weekly web search per town,
+// and the town's weekly set of prepared conversations written from it. Public information only: no table
+// has a user id, and a run keeps counts and codes, never what was found.
+
+/// A town, shared by every church whose address is in it.
+model Town {
+  id             String        @id @default(uuid())
+  /// The lower-cased "name|region|country", e.g. "springfield|illinois|united states".
+  key            String        @unique
+  name           String
+  region         String        @default("")
+  country        String
+  lastGatheredAt DateTime?
+  createdAt      DateTime      @default(now())
+  churches       Church[]
+  items          TownItem[]
+  setItems       TownSetItem[]
+  runs           TownRun[]
+}
+
+/// One find from the town's weekly search, as the page it came from gives it. Replaced at each gather.
+model TownItem {
+  /// A stable hash of the town and the find's kind, title and when.
+  id        String    @id
+  townId    String
+  town      Town      @relation(fields: [townId], references: [id], onDelete: Cascade)
+  kind      String // "event" | "serve" | "place"
+  title     String
+  /// The date and time, or how often it happens, as the page gives them.
+  whenText  String    @default("")
+  /// "YYYY-MM-DD", local to the town, when the page gives a date.
+  startsAt  String?
+  endsAt    String?
+  place     String    @default("")
+  what      String    @default("")
+  cost      String    @default("")
+  ahead     String    @default("")
+  url       String
+  foundAt   DateTime
+  /// After this the find is past (or, undated, too old to trust) and is deleted.
+  expiresAt DateTime
+
+  @@index([townId, kind])
+  @@index([expiresAt])
+}
+
+/// One prepared conversation in a town's set for a week: an action (contract §6) without id, runId,
+/// day, time, follows and plan.guess. `sourceItemIds` are "town:<TownItem id>" or "church:<ChurchItem id>".
+model TownSetItem {
+  id            String   @id @default(uuid())
+  townId        String
+  town          Town     @relation(fields: [townId], references: [id], onDelete: Cascade)
+  /// ISO week, e.g. "2026-W49".
+  weekKey       String
+  position      Int
+  action        Json
+  sourceItemIds String[] @default([])
+  createdAt     DateTime @default(now())
+
+  @@unique([townId, weekKey, position])
+}
+
+/// One weekly gather and set for a town: costs and counts only. At most one "running" run per town
+/// (a partial unique index in the migration).
+model TownRun {
+  id           String    @id @default(uuid())
+  townId       String
+  town         Town      @relation(fields: [townId], references: [id], onDelete: Cascade)
+  status       String    @default("running") // "running" | "done" | "failed"
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+  searches     Int       @default(0)
+  modelCalls   Int       @default(0)
+  inputTokens  Int       @default(0)
+  outputTokens Int       @default(0)
+  costCents    Float     @default(0)
+  itemsFound   Int       @default(0)
+  itemsKept    Int       @default(0)
+  setItems     Int       @default(0)
+  setRefused   Int       @default(0)
+  /// Step and code only, e.g. "gather: OpenAI 429".
+  errors       String[]  @default([])
+
+  @@index([townId, startedAt])
+  @@index([status])
 }
