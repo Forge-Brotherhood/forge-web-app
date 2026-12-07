@@ -10,6 +10,9 @@ const collectionSchema = z.string().regex(/^[a-z_]{1,40}$/);
 const idSchema = z.string().min(1).max(128);
 const indexTokenSchema = z.string().min(1).max(64);
 
+/** Which key sealed a record: the record key (phone only) or the shared key (heartbeat-agent-contract.md §2). */
+export const scopeSchema = z.enum(["device", "shared"]);
+
 export const keyCheckSchema = z.string().regex(/^[0-9a-f]{32}$/);
 
 export const listRecordsSchema = z.object({
@@ -28,6 +31,7 @@ export const putRecordsSchema = z.object({
         id: idSchema,
         ciphertext: z.string().min(1).max(2_000_000),
         indexToken: indexTokenSchema.nullish(),
+        scope: scopeSchema.default("device"),
       })
     )
     .min(1)
@@ -80,7 +84,7 @@ export async function listRecords(userId: string, query: z.infer<typeof listReco
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
     take: query.limit,
     skip: query.offset,
-    select: { id: true, ciphertext: true, indexToken: true, updatedAt: true },
+    select: { id: true, ciphertext: true, indexToken: true, scope: true, updatedAt: true },
   });
   return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() }));
 }
@@ -103,10 +107,11 @@ export async function getHomeBundle(userId: string) {
   return { keyCheck, goals, activities, generalThread, lifeContext, readingSegments };
 }
 
-export async function putRecords(userId: string, input: z.infer<typeof putRecordsSchema>): Promise<void> {
+/** A record uploaded without a scope is a device record, even if it replaces a shared one. */
+export async function putRecords(userId: string, input: z.input<typeof putRecordsSchema>): Promise<void> {
   await prisma.$transaction(
     input.records.map((r) => {
-      const data = { ciphertext: r.ciphertext, indexToken: r.indexToken ?? null };
+      const data = { ciphertext: r.ciphertext, indexToken: r.indexToken ?? null, scope: r.scope ?? "device" };
       return prisma.vaultRecord.upsert({
         where: { userId_collection_id: { userId, collection: r.collection, id: r.id } },
         create: { userId, collection: r.collection, id: r.id, ...data },

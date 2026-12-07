@@ -91,6 +91,9 @@ model User {
   heartbeatRuns             HeartbeatRun[]
   modelUsage                ModelUsage[]
 
+  // Guide: the keys it may read the shared vault with, wrapped, while the grant lasts
+  guideGrant                GuideGrant?
+
   // Paid plan and the free weekly allowance: states and counts only
   subscription              Subscription?
   chatAllowance             ChatAllowance?
@@ -327,6 +330,9 @@ model VaultRecord {
   ciphertext String   @db.Text
   /// Opaque token the app can look records up by (e.g. the notes of one chapter).
   indexToken String?
+  /// Which key sealed it: "device" (the record key, phone only) or "shared" (the shared key, which
+  /// the server holds while a guide grant lasts).
+  scope      String   @default("device")
 
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -771,4 +777,23 @@ model ChurchKnowledgeRun {
 
   @@index([churchId, startedAt])
   @@index([status])
+}
+
+// ---------- Guide: vault workstream ----------
+
+/// The keys the guide reads and writes the shared vault with (heartbeat-agent-contract.md §3), each
+/// wrapped by AWS KMS with "<userId>#guide" as encryption context. Deleted when the grant lapses or is
+/// revoked; nothing else is.
+model GuideGrant {
+  userId           String   @id
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  wrappedSharedKey String   @db.Text
+  wrappedPushKey   String   @db.Text
+  expiresAt        DateTime
+
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([expiresAt])
 }
