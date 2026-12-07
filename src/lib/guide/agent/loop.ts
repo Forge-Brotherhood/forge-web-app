@@ -32,6 +32,11 @@ export async function runAgentLoop(args: {
   input: string;
   tools: object[];
   handle: ToolHandler;
+  /**
+   * Called when the model stops calling tools. Text it returns is sent as a user message and the loop
+   * goes on (within the round cap and budget); null lets the step end.
+   */
+  onFinish?: () => string | null;
   /** Sent as prompt_cache_key, so the rounds of one step reach the same cache. No content: ids only. */
   cacheKey?: string;
   maxRounds?: number;
@@ -76,6 +81,11 @@ export async function runAgentLoop(args: {
     result.note = textOf(body) ?? result.note;
     const calls = body.output.filter((item: any) => item?.type === "function_call");
     if (!calls.length) {
+      const more = args.onFinish?.() ?? null;
+      if (more) {
+        exchange.push({ role: "user", content: more });
+        continue;
+      }
       result.stopped = "done";
       break;
     }

@@ -24,6 +24,8 @@ export const SEND_TIME_SLACK_MINUTES = 30;
 
 /** A planned push this late is not sent. */
 export const SEND_LATE_MS = 60 * 60_000;
+/** A run still queued or running this long after it started is ended as failed ("stale"). */
+export const STALE_RUN_MS = 30 * 60_000;
 /** A claimed person is held this long. */
 export const CLAIM_LOCK_MS = 15 * 60_000;
 /** A nudge brings the next run no closer than this after the last one. */

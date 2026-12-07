@@ -251,3 +251,49 @@ test("once it has chosen before, the actions step is given what is new, what its
   console.log(`actions input on 61 invented entries: ${everything.length} characters with every entry, ${cut.length} cut`);
   assert.ok(cut.length < everything.length / 2);
 });
+
+/** A model that answers from a script and keeps every request. */
+function recorded(rounds: any[][]) {
+  const requests: any[] = [];
+  const model: ModelCall = async (body: any) => (requests.push(JSON.parse(JSON.stringify(body))), { output: rounds[requests.length - 1] ?? [say("Done.")] });
+  const nudges = () => requests.at(-1).input.filter((item: any) => item.role === "user").slice(1).map((item: any) => item.content as string);
+  return { model, requests, nudges };
+}
+
+test("an actions step that would end with near readings lacking lead-ins is told which, and sends them", async () => {
+  const days = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"];
+  const { model, requests, nudges } = recorded([
+    [say("Done.")],
+    days.map((day, i) => call("send_action", reading(day, `JHN:${7 + i}`), `r${i}`)),
+    [say("Done.")],
+  ]);
+  const result = await runGuideSession(session(model));
+  assert.equal(nudges().length, 1);
+  assert.match(nudges()[0], /^Before you finish: these readings still have no lead-in\./);
+  for (const [i, day] of days.entries()) assert.ok(nudges()[0].includes(`- The goal "Read John" (goal_id goal-john-00000001), ${day}: JHN:${7 + i}`));
+  assert.ok(!nudges()[0].includes("2026-12-11"), "only today and the next three days");
+  assert.equal(result.actions.filter((a) => a.surface === "reading").length, 4);
+  assert.equal(result.counts.leadInsMissing, 0);
+  for (let i = 1; i < requests.length; i++) assert.deepEqual(requests[i].input.slice(0, requests[i - 1].input.length), requests[i - 1].input, "the nudge only appends");
+});
+
+test("a model that keeps skipping lead-ins is told twice, then the step ends with the number missing", async () => {
+  const { model, requests, nudges } = recorded([]);
+  const result = await runGuideSession(session(model));
+  assert.equal(requests.length, 3);
+  assert.equal(nudges().length, 2);
+  assert.equal(result.counts.leadInsMissing, 4);
+  assert.equal(result.counts.rounds, 3);
+});
+
+test("a stored lead-in counts; nothing missing, or a heartbeat, is not told", async () => {
+  const stored = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"].map(
+    (day) => ({ id: `s-${day}`, day, time: "06:30", thread: "reading:goal-john-00000001", idea: "r", push: null, surface: "reading", activity: { type: "reading", goalId: "goal-john-00000001" } }) as unknown as GuideAction
+  );
+  const planned = recorded([]);
+  assert.equal((await runGuideSession(session(planned.model, { planned: stored }))).counts.leadInsMissing, 0);
+  assert.equal(planned.requests.length, 1);
+  const beat = recorded([]);
+  await runGuideSession(session(beat.model, { kind: "heartbeat" }));
+  assert.equal(beat.requests.length, 1);
+});

@@ -96,6 +96,21 @@ export const prismaGuideStore: GuideStore = {
     return id;
   },
 
+  async endStaleRuns(startedBefore, now) {
+    const rows = await prisma.$queryRaw<Array<{ n: number }>>`
+      WITH stale AS (
+        UPDATE "GuideRun" SET "status" = 'failed', "error" = COALESCE("error", 'stale'), "finishedAt" = ${now}
+        WHERE "status" IN ('queued', 'running') AND "startedAt" < ${startedBefore}
+        RETURNING "userId"
+      ), released AS (
+        UPDATE "GuideState" s SET "claimedUntil" = NULL, "updatedAt" = ${now}
+        WHERE s."userId" IN (SELECT "userId" FROM stale)
+        RETURNING 1
+      )
+      SELECT (SELECT COUNT(*) FROM stale)::int AS "n"`;
+    return rows[0]?.n ?? 0;
+  },
+
   async release(userId, nextRunAt, now) {
     await prisma.$executeRaw`UPDATE "GuideState" SET "nextRunAt" = ${nextRunAt}, "claimedUntil" = NULL, "updatedAt" = ${now} WHERE "userId" = ${userId}`;
   },

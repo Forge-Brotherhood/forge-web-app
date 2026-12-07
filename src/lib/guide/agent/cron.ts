@@ -1,7 +1,7 @@
 import type { PushPayload, PushResult } from "@/lib/apns";
 import { localParts } from "@/lib/heartbeat/rules";
 import { NEUTRAL_NOTIFICATION_TEXT, NEUTRAL_NOTIFICATION_TITLE } from "@/lib/heartbeat/terms";
-import { CLAIM_LOCK_MS, SEND_LATE_MS, type Tier } from "./config";
+import { CLAIM_LOCK_MS, SEND_LATE_MS, STALE_RUN_MS, type Tier } from "./config";
 import type { GuideStore } from "./store";
 import { capReached, nextDue, runsTodayAfter } from "./tiers";
 
@@ -31,7 +31,7 @@ export type CronDeps = {
   now: () => Date;
 };
 
-export type CronSummary = { enabled: boolean; lapsed: number; expired: number; sent: number; held: number; unsent: number; claimed: number; started: number; capped: number; failed: number };
+export type CronSummary = { enabled: boolean; lapsed: number; stale: number; expired: number; sent: number; held: number; unsent: number; claimed: number; started: number; capped: number; failed: number };
 
 const errorName = (error: unknown) => (error instanceof Error ? error.name : "unknown");
 
@@ -45,7 +45,7 @@ export const guidePushPayload = (sealed: string, sendAt: Date): PushPayload => (
 
 export async function runGuideCron(deps: CronDeps): Promise<CronSummary> {
   const { store, log } = deps;
-  const summary: CronSummary = { enabled: deps.enabled, lapsed: 0, expired: 0, sent: 0, held: 0, unsent: 0, claimed: 0, started: 0, capped: 0, failed: 0 };
+  const summary: CronSummary = { enabled: deps.enabled, lapsed: 0, stale: 0, expired: 0, sent: 0, held: 0, unsent: 0, claimed: 0, started: 0, capped: 0, failed: 0 };
 
   // Deleting a lapsed grant is always safe, so it happens with the switch off too.
   summary.lapsed = await store.sweepLapsedGrants(deps.now());
@@ -55,6 +55,8 @@ export async function runGuideCron(deps: CronDeps): Promise<CronSummary> {
   }
 
   const now = deps.now();
+  // A run whose Workflow died between steps would otherwise stay running, and its person held.
+  summary.stale = await store.endStaleRuns(new Date(now.getTime() - STALE_RUN_MS), now);
   summary.expired = await store.expireLateSends(new Date(now.getTime() - SEND_LATE_MS));
   for (const due of await store.claimDueSends(now, new Date(now.getTime() - SEND_LATE_MS), MAX_SENDS)) {
     try {

@@ -72,7 +72,7 @@ export const runEnd = (status: string): { status: RunStatus; error: string | nul
   return { status: ended, error: ended === "failed" ? status : null };
 };
 
-const NO_COUNTS: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, costCents: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 };
+const NO_COUNTS: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, leadInsMissing: 0, costCents: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 };
 
 export type StepDeps = {
   store: Pick<GuideStore, "loadRun" | "addCounts" | "countPass" | "createSends" | "endRun">;
