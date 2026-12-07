@@ -11,7 +11,8 @@ export const dynamic = "force-dynamic";
 const unauthorized = () => NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
 // GET /api/evals/runs?suiteId=
-// A suite's runs, newest first, with how far each got and how many passed.
+// A suite's runs, newest first, with how far each got and how many passed. A case a Workflow is still on is
+// counted as running, not done.
 export async function GET(request: NextRequest) {
   if (!isCronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) return unauthorized();
   const suiteId = new URL(request.url).searchParams.get("suiteId");
@@ -21,14 +22,15 @@ export async function GET(request: NextRequest) {
     where: { suiteId },
     orderBy: { createdAt: "desc" },
     take: 50,
-    include: { results: { select: { passed: true } } },
+    include: { results: { select: { passed: true, status: true } } },
   });
   return NextResponse.json(
     {
       runs: runs.map(({ results, ...run }) => ({
         ...run,
         total: run.caseIds.length * run.repeats,
-        done: results.length,
+        done: results.filter((r) => r.status !== "running").length,
+        running: results.filter((r) => r.status === "running").length,
         passed: results.filter((r) => r.passed).length,
       })),
     },

@@ -556,12 +556,34 @@ model EvalResult {
   raw        Json?
   checks     Json // [{ name, pass, detail? }]
   grade      Json? // { pass, reason }, or null when not graded
+  // Ideas and actions graded one by one (the guide suite): [{ key, kind, label, text, checks, answers, graderPass }]
+  items      Json?
+  // "running" while a Workflow is on the case (the guide suite), else "done"
+  status     String       @default("done")
   passed     Boolean
   error      String?
   durationMs Int
-  createdAt  DateTime @default(now())
+  createdAt  DateTime     @default(now())
+  ratings    EvalRating[]
 
   @@unique([runId, caseId, repeat])
+}
+
+// A person's rating of one item of a result (1 to 5 and why), or a free comment on the result or an
+// item. Results are synthetic, so this is stored readable.
+model EvalRating {
+  id        String     @id @default(uuid())
+  resultId  String
+  result    EvalResult @relation(fields: [resultId], references: [id], onDelete: Cascade)
+  kind      String // "rating" | "comment"
+  // The item's key in EvalResult.items ("idea:3", "action:1"); null for a comment on the whole result
+  itemKey   String?
+  score     Int? // 1 to 5, ratings only
+  text      String     @default("")
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@index([resultId])
 }
 
 // Tokens per model call, to know what each person costs. Counts only: never what was sent or said.
