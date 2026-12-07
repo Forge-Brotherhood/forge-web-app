@@ -207,7 +207,7 @@ test("a search is a separate request sent only the query, and its addresses beco
   assert.equal(result.counts.searches, 1);
 });
 
-test("the heartbeat is told what is new and remembers every entry as seen; the actions step leaves seen alone", async () => {
+test("the heartbeat is told what is new and remembers every entry as seen; the actions step returns its own (saved apart, as guide_state actions)", async () => {
   const { model, requests } = scripted([[say("ok")]]);
   const entries = [
     { id: "note:1", line: "[note:1] old" },
@@ -219,7 +219,7 @@ test("the heartbeat is told what is new and remembers every entry as seen; the a
   assert.equal(beat.counts.entriesNew, 1);
   assert.ok(!requests[0].tools.some((t: any) => t.name === "send_action"));
   const acts = await runGuideSession(session({ callModel: scripted([[say("ok")]]).model }));
-  assert.equal(acts.seen, null);
+  assert.deepEqual(acts.seen, ["note:1"]);
 });
 
 test("the light pass has no search, adds at most two actions of its own, and may pick from the town's set", async () => {
