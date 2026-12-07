@@ -49,13 +49,14 @@ export const systemPrompt = (task: string): string => `${GUIDE_SOUL.trim()}\n\n$
 export type ModelOptions = { model?: string; effort?: string };
 
 /** One request to the model, with nothing kept at OpenAI. Answers with the response as it came. */
-export async function postToModel(body: object): Promise<any> {
+export async function postToModel(body: object, signal?: AbortSignal): Promise<any> {
   const openaiApiKey = process.env.OPENAI_API_KEY;
   if (!openaiApiKey) throw new Error("OPENAI_API_KEY not configured");
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${openaiApiKey}` },
     body: JSON.stringify({ store: false, max_output_tokens: 16000, ...body }),
+    signal,
   });
   if (!response.ok) throw new Error(`OpenAI API error: ${response.status} ${await response.text()}`);
   return response.json();
