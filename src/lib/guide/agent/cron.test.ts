@@ -23,7 +23,8 @@ class FakeStore implements GuideStore {
   sends: Send[] = [];
   due: ClaimedPerson[] = [];
   push = new Map<string, boolean>();
-  runs: { id: string; userId: string; tier: string; kind: string; nextRunAt: Date; runsToday: number; status: string; error: string | null }[] = [];
+  runs: { id: string; userId: string; tier: string; kind: string; nextRunAt: Date; runsToday: number; status: string; error: string | null; startedAt?: Date }[] = [];
+  claims = new Map<string, Date | null>();
   released: { userId: string; nextRunAt: Date }[] = [];
   state = new Map<string, GuideStateRow>();
   grantsSwept = 0;
@@ -67,6 +68,15 @@ class FakeStore implements GuideStore {
     const id = `run-${this.runs.length + 1}`;
     this.runs.push({ id, userId, ...run, status: "queued", error: null });
     return id;
+  }
+  async endStaleRuns(startedBefore: Date) {
+    const stale = this.runs.filter((r) => (r.status === "queued" || r.status === "running") && r.startedAt && r.startedAt < startedBefore);
+    for (const r of stale) {
+      r.status = "failed";
+      r.error ??= "stale";
+      this.claims.set(r.userId, null);
+    }
+    return stale.length;
   }
   async release(userId: string, nextRunAt: Date) {
     this.released.push({ userId, nextRunAt });
@@ -214,4 +224,23 @@ test("a nudge is Plus only, and never brings the next run within two hours of th
   assert.equal(await nudge({ store, isPlus, env }, "plus-9", NOW), "no_state");
   assert.equal(await nudge({ store, isPlus, env }, "plus-1", NOW), "nudged");
   assert.equal(store.state.get("plus-1")!.nextRunAt.toISOString(), min(90).toISOString());
+});
+
+test("a run still queued or running half an hour after it started ends as failed, stale, and its person is released", async () => {
+  const store = new FakeStore();
+  const run = (id: string, userId: string, status: string, minutesAgo: number) =>
+    ({ id, userId, tier: "plus", kind: "full", nextRunAt: NOW, runsToday: 1, status, error: null, startedAt: min(-minutesAgo) });
+  store.runs.push(run("old-running", "plus-1", "running", 31), run("old-queued", "plus-2", "queued", 45), run("young", "plus-3", "running", 29), run("done", "plus-4", "done", 90));
+  for (const r of store.runs) store.claims.set(r.userId, min(10));
+  const summary = await runGuideCron(deps(store).d);
+  assert.equal(summary.stale, 2);
+  assert.deepEqual(store.runs.map((r) => [r.id, r.status, r.error]), [["old-running", "failed", "stale"], ["old-queued", "failed", "stale"], ["young", "running", null], ["done", "done", null]]);
+  assert.deepEqual([...store.claims].filter(([, at]) => at === null).map(([u]) => u), ["plus-1", "plus-2"]);
+});
+
+test("off: no run is swept as stale", async () => {
+  const store = new FakeStore();
+  store.runs.push({ id: "r", userId: "plus-1", tier: "plus", kind: "full", nextRunAt: NOW, runsToday: 1, status: "running", error: null, startedAt: min(-60) });
+  await runGuideCron(deps(store, { enabled: false }).d);
+  assert.equal(store.runs[0].status, "running");
 });

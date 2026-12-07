@@ -73,6 +73,8 @@ export type SessionCounts = Usage & {
   actionsSaved: number;
   actionsRefused: number;
   rounds: number;
+  /** Actions step: readings from today to three days ahead still without a lead-in when it ended. */
+  leadInsMissing: number;
   /** The step's model calls and searches, priced from config.USD_PER_MILLION. */
   costCents: number;
 };
@@ -108,6 +110,10 @@ const SHOW_BLOCK = {
   ...buildShowBlockTool(OPENING_BLOCK_KINDS),
   description: "Make one of the app's cards for the opening message you are writing. It answers with the card's id: put that id in a block segment of the opening, where the card goes.",
 };
+
+/** The finishing check covers today and this many days after it, and nudges at most this often. */
+const LEAD_IN_DAYS = 4;
+const MAX_LEAD_IN_NUDGES = 2;
 
 const section = (title: string, lines: string[]) => `## ${title}\n\n${lines.length ? lines.join("\n") : "Nothing."}`;
 const lines = (entries: Entry[]) => entries.map((e) => e.line);
@@ -163,7 +169,7 @@ function inputFor(s: SessionInput, folder: Folder): string {
 
 export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   const folder = newFolder(Object.fromEntries(Object.entries(s.files).filter(([path]) => FILE_PATH.test(path))));
-  const counts: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, costCents: 0, ...noUsage() };
+  const counts: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, leadInsMissing: 0, costCents: 0, ...noUsage() };
   counts.entriesNew = [...s.entries, ...s.around].filter((e) => !s.seen.has(e.id)).length;
 
   // Addresses the agent may give: from what it was given, and from what it finds in this step.
@@ -249,6 +255,23 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
     return `There is no tool called ${name} here.`;
   };
 
+  // The finishing check: the model rations, so a step that would end with a near reading lacking its
+  // lead-in is told which ones, at most twice.
+  const missingLeadIns = () => comingReadings(s.goals, [...s.planned, ...actions], local.date, LEAD_IN_DAYS).filter((c) => !c.leadIn);
+  let nudges = 0;
+  const onFinish = () => {
+    if (s.kind !== "actions" || nudges >= MAX_LEAD_IN_NUDGES) return null;
+    const missing = missingLeadIns();
+    if (!missing.length) return null;
+    nudges++;
+    const title = (goalId: string) => s.goals.find((g) => g.id === goalId)?.title ?? goalId;
+    return [
+      "Before you finish: these readings still have no lead-in.",
+      ...missing.map((c) => `- The goal "${title(c.goalId)}" (goal_id ${c.goalId}), ${c.day}: ${c.refs.join(", ")}`),
+      "Send a reading action for each now, with its lead-in and notes, then finish.",
+    ].join("\n");
+  };
+
   const loop = await runAgentLoop({
     callModel: s.callModel,
     model: s.model,
@@ -258,7 +281,9 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
     tools,
     handle,
     cacheKey: `guide-${s.runId}-${s.kind}`,
+    onFinish,
   });
+  if (s.kind === "actions") counts.leadInsMissing = missingLeadIns().length;
   addUsage(counts, loop.usage);
   counts.rounds = loop.rounds;
   counts.costCents = costCents(s.model, counts, counts.searches);

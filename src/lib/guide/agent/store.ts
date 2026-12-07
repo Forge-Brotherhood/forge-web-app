@@ -66,6 +66,8 @@ export interface GuideStore {
   claimDue(now: Date, lockUntil: Date, limit: number): Promise<ClaimedPerson[]>;
   /** Creates a queued run and moves the person's next run, counting a Plus run on its day. */
   openRun(userId: string, run: { tier: Tier; kind: "full" | "light"; now: Date; nextRunAt: Date; dayKey: string; runsToday: number }): Promise<string>;
+  /** Ends runs still queued or running that started before `startedBefore` as failed with code "stale", and releases their people's claims. Returns how many. */
+  endStaleRuns(startedBefore: Date, now: Date): Promise<number>;
   /** Puts a person back with a later next run and no other change. */
   release(userId: string, nextRunAt: Date, now: Date): Promise<void>;
 
