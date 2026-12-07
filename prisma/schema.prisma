@@ -893,6 +893,7 @@ model TownRun {
 
   @@index([townId, startedAt])
   @@index([status])
+}
 
 // ---------- Guide: agent workstream ----------
 // heartbeat-agent-contract.md §7, §10. No table here holds readable content about a person: ids,
