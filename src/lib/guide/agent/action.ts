@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { GuideBlock } from "@/lib/guide/uiBlocks";
-import { activitySchema, clock, day } from "@/lib/heartbeat/schemas";
+import { activitySchema, clock, day, type Activity } from "@/lib/heartbeat/schemas";
 import { addDays, clockMinutes, isQuietMinute } from "@/lib/heartbeat/rules";
 import { DASHES, NUDGE_LANGUAGE, sensitiveFamilies } from "@/lib/heartbeat/terms";
 import { MAX_OPENING_BLOCKS, MAX_OPENING_CHARS, MAX_PUSHES_PER_DAY, PLAN_DAYS, SEND_TIME_SLACK_MINUTES } from "./config";
@@ -11,7 +11,14 @@ import { MAX_OPENING_BLOCKS, MAX_OPENING_CHARS, MAX_PUSHES_PER_DAY, PLAN_DAYS, S
  */
 
 export const SURFACES = ["conversation", "thread", "reading", "today", "suggestion"] as const;
-const ACTIVITY_SURFACES = new Set(["reading", "today", "suggestion"]);
+export const ACTIVITY_SURFACES = new Set(["reading", "today", "suggestion"]);
+
+/**
+ * The thread every reading action of a goal is given, whatever the agent sent. A day's lead-in is
+ * daily work planned ahead, not a new idea: under its own thread it never blocks, and is never
+ * blocked by, another action about the same goal, and check 2 still allows one a day per goal.
+ */
+export const readingThread = (goalId: string) => `reading:${goalId}`;
 const CHIP_SOURCES = ["goal", "church", "note", "passage", "label"] as const;
 
 const short = z.string().trim().min(1).max(300);
@@ -88,7 +95,10 @@ export const sendActionTool = (light: boolean) => {
       additionalProperties: false,
       description: "Never shown. after: what you do with each answer. until: the last day it is worth showing. guess: the guess it rests on, or empty. learns: what each answer would tell you, or empty. why: how this moves them closer to God, with entry ids.",
     },
-    activity: { ...strOrNull, description: 'For surface "reading", "today" or "suggestion": the activity record as JSON. Otherwise null.' },
+    activity: {
+      ...strOrNull,
+      description: 'For surface "reading", "today" or "suggestion": the activity as JSON, {"type": "reading" | "check_in" | "reflection" | "prayer" | "review" | "lesson" | "memorize" | "step" | "people", "goal_id": "<a goal_id>", "payload": {...}}. Its words are the opening. Otherwise null.',
+    },
   };
   if (light) properties.town = { type: ["integer", "null"], description: "The position of an action in the town's set to send, with your day, time, thread, idea and plan; your opening text goes before its own. Null for one of your own." };
   return {
@@ -132,7 +142,7 @@ const issues = (error: z.ZodError) => error.issues.map((i) => `${i.path.join("."
  */
 export function buildAction(
   args: SendActionArgs,
-  ctx: { id: string; runId: string; now: Date; blocks: Map<string, GuideBlock>; knownIds: string[]; townSet: unknown[] }
+  ctx: { id: string; runId: string; now: Date; blocks: Map<string, GuideBlock>; knownIds: string[]; townSet: unknown[]; activity?: Activity }
 ): { action: GuideAction } | { refusal: string } {
   let follows: GuideAction["follows"] = null;
   if (args.follows) {
@@ -153,14 +163,11 @@ export function buildAction(
     }
   }
 
+  // Built and checked by the caller (activity.ts), which needs the person's goals and the card code.
   let activity: GuideAction["activity"] = null;
   if (ACTIVITY_SURFACES.has(args.surface)) {
-    if (!args.activity) return { refusal: `Not sent. Surface "${args.surface}" needs its activity record.` };
-    try {
-      activity = activitySchema.parse(JSON.parse(args.activity));
-    } catch (error) {
-      return { refusal: `Not sent. The activity record is not right: ${error instanceof z.ZodError ? issues(error) : "it is not valid JSON"}.` };
-    }
+    if (!ctx.activity) return { refusal: `Not sent. Surface "${args.surface}" needs its activity.` };
+    activity = ctx.activity;
   }
 
   const base = {
@@ -168,7 +175,7 @@ export function buildAction(
     runId: ctx.runId,
     createdAt: ctx.now.toISOString(),
     idea: args.idea,
-    thread: args.thread,
+    thread: args.surface === "reading" && activity?.goalId ? readingThread(activity.goalId) : args.thread,
     day: args.day,
     time: args.time,
     follows,
@@ -235,8 +242,9 @@ export function checkAction(action: GuideAction, raw: string, ctx: CheckContext)
   if (action.day > addDays(ctx.today, PLAN_DAYS)) return `Not sent. ${action.day} is more than ${PLAN_DAYS} days ahead. Plan it nearer the time.`;
   if (action.push && action.day === ctx.today && clockMinutes(action.time) <= ctx.nowMinutes) return `Not sent. ${action.time} today has already passed. Choose a later time or another day.`;
 
-  // 2. One thing a day about one matter, unless it follows on.
+  // 2. One thing a day about one matter, unless it follows on. A reading never follows on: one a day per goal.
   const clash = ctx.planned.find((other) => other.day === action.day && sameThread(other.thread, action.thread));
+  if (clash && action.surface === "reading") return `Not sent. A lead-in for this goal's reading on ${action.day} is already planned.`;
   if (clash && !action.follows) {
     return `Not sent. "${clash.card?.title || clash.idea}" is already planned about ${action.thread} on ${action.day}. One thing a day about the same matter: move this to another day, fold it into that one, or, if it is what you say once they have answered that one, send it again with "follows" filled in.`;
   }

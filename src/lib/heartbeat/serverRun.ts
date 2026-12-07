@@ -36,6 +36,8 @@ export type RunDeps = {
   now?: () => Date;
   /** The global kill switch. Off: no key is unwrapped and no model is called; expired data is still deleted. */
   enabled: boolean;
+  /** The guide agent's switch (GUIDE_AGENT_ENABLED). On: people with a live guide grant are not claimed, since the agent has replaced this heartbeat for them. */
+  guideAgentOn?: boolean;
   /** Where a brief's church is loaded from. Absent: beats see no church. */
   churchStore?: ChurchChatStore;
   /** Where the church's knowledge pages are searched for the goals. Absent: beats see only church items. */
@@ -137,7 +139,7 @@ export async function runHeartbeat(deps: RunDeps): Promise<RunSummary> {
   while (Date.now() - startedAt < budgetMs && summary.processed < maxUsers && summary.claimed < MAX_CLAIMS) {
     const now = clock();
     const writtenAfter = new Date(now.getTime() - GRANT_DAYS * DAY_MS);
-    const claimed = await store.claimDue(now, writtenAfter, concurrency, new Date(now.getTime() + LEASE_MS));
+    const claimed = await store.claimDue(now, writtenAfter, concurrency, new Date(now.getTime() + LEASE_MS), deps.guideAgentOn ?? false);
     if (claimed.length === 0) break;
     summary.claimed += claimed.length;
 

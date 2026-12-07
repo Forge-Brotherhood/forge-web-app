@@ -3,7 +3,30 @@
  * carries a code only, never the response body, which can quote what was sent.
  */
 
-export type ModelResponse = { output: any[]; usage?: { input_tokens?: number; output_tokens?: number } };
+export type ModelResponse = {
+  output: any[];
+  usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } };
+};
+
+/** Tokens, as the Responses API reports them. Cached tokens are part of input; reasoning tokens are part of output. */
+export type Usage = { inputTokens: number; cachedTokens: number; outputTokens: number; reasoningTokens: number };
+
+export const noUsage = (): Usage => ({ inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 });
+
+export const usageOf = (body: ModelResponse | undefined): Usage => ({
+  inputTokens: body?.usage?.input_tokens ?? 0,
+  cachedTokens: body?.usage?.input_tokens_details?.cached_tokens ?? 0,
+  outputTokens: body?.usage?.output_tokens ?? 0,
+  reasoningTokens: body?.usage?.output_tokens_details?.reasoning_tokens ?? 0,
+});
+
+/** Adds `more` into `into`. */
+export const addUsage = (into: Usage, more: Usage): void => {
+  into.inputTokens += more.inputTokens;
+  into.cachedTokens += more.cachedTokens;
+  into.outputTokens += more.outputTokens;
+  into.reasoningTokens += more.reasoningTokens;
+};
 /** One request. The signal is aborted when the call runs out of time. */
 export type ModelCall = (body: Record<string, unknown>, signal: AbortSignal) => Promise<ModelResponse>;
 

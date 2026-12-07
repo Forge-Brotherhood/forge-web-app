@@ -1,4 +1,5 @@
-import { resolveShowBlockCall } from "@/lib/guide/uiBlocks";
+import { resolveShowBlockCall, type GuideBlockKind } from "@/lib/guide/uiBlocks";
+import type { GoalShape } from "@/lib/goals/goalTypes";
 import { listShared, saveShared, sealWith, unwrapGuideKeys } from "@/lib/guide/vault/sharedVault";
 import { aroundEntries, townSet } from "@/lib/guide/town";
 import { appNow } from "@/lib/devClock";
@@ -6,9 +7,8 @@ import { renderEntries } from "./entries";
 import { postResponses } from "./model";
 import { prismaGuideStore } from "./prismaStore";
 import { guidePrompt } from "./prompts";
-import { runGuideStep, type StepDeps, type StepStatus } from "./run";
+import { runEnd, runGuideStep, type StepDeps, type StepStatus } from "./run";
 import { OPENING_BLOCK_KINDS, type StepKind } from "./session";
-import type { RunStatus } from "./store";
 
 /**
  * The Workflow's steps (heartbeat-agent-contract.md §10). Each takes the run id and returns only a
@@ -28,6 +28,15 @@ const deps: StepDeps = {
   callModel: postResponses,
   prompt: guidePrompt,
   resolveBlock: (userId, argumentsJson, blockId) => resolveShowBlockCall({ argumentsJson, allowedKinds: OPENING_BLOCK_KINDS, userId, blockId }),
+  resolveCard: (userId, argumentsJson, kind, blockId, goals) =>
+    resolveShowBlockCall({
+      argumentsJson,
+      allowedKinds: [kind as GuideBlockKind],
+      userId,
+      blockId,
+      goalIds: goals.map((g) => g.id),
+      goalShapes: Object.fromEntries(goals.map((g) => [g.id, g.shape])) as Record<string, GoalShape>,
+    }),
   log: (event) => console.info(JSON.stringify(event)),
   now: appNow,
 };
@@ -68,7 +77,7 @@ lightStep.maxRetries = 0;
 /** Ends the run from the last step's status. A run a step already failed keeps its error code. */
 export async function endRun(runId: string, status: string): Promise<void> {
   "use step";
-  const ended: RunStatus = status === "ok" ? "done" : status === "nothing_new" ? "skipped" : "failed";
-  await prismaGuideStore.endRun(runId, ended, ended === "failed" ? status : null, appNow());
-  console.info(JSON.stringify({ tag: "guide.run", runId, status: ended, code: status }));
+  const ended = runEnd(status);
+  await prismaGuideStore.endRun(runId, ended.status, ended.error, appNow());
+  console.info(JSON.stringify({ tag: "guide.run", runId, status: ended.status, code: status }));
 }

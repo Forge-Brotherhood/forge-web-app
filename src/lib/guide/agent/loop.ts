@@ -1,11 +1,17 @@
+import { takesCacheBreakpoints } from "@/lib/chat/chatModel";
 import { MAX_ROUNDS, MODEL_TIMEOUT_MS, STEP_BUDGET_MS } from "./config";
-import { GuideModelError, textOf, type ModelCall } from "./model";
+import { GuideModelError, addUsage, noUsage, textOf, usageOf, type ModelCall, type Usage } from "./model";
 
 /**
  * The agent loop, moved from the heartbeat lab: the model works until it stops calling tools. Nothing
  * is kept at OpenAI, so the whole exchange, the model's own turns and their encrypted reasoning
  * included, is sent again each round. Every call has a timeout. The exchange lives only in this
  * function: it is never logged and never returned.
+ *
+ * Cache-friendly: the instructions, the tools and the first input are the same bytes in every round,
+ * and each round only appends, so every request after the first starts with the one before it. The
+ * requests carry a prompt cache key, and on a model that takes them, a cache breakpoint after the
+ * first input.
  */
 
 export type ToolHandler = (name: string, args: any) => Promise<string>;
@@ -14,8 +20,7 @@ export type LoopResult = {
   /** The model's own account at the end. Content: callers must not log or store it. */
   note: string;
   rounds: number;
-  inputTokens: number;
-  outputTokens: number;
+  usage: Usage;
   stopped: "done" | "round_cap" | "budget";
 };
 
@@ -27,6 +32,8 @@ export async function runAgentLoop(args: {
   input: string;
   tools: object[];
   handle: ToolHandler;
+  /** Sent as prompt_cache_key, so the rounds of one step reach the same cache. No content: ids only. */
+  cacheKey?: string;
   maxRounds?: number;
   timeoutMs?: number;
   budgetMs?: number;
@@ -36,8 +43,11 @@ export async function runAgentLoop(args: {
   const startedAt = clock();
   const maxRounds = args.maxRounds ?? MAX_ROUNDS;
   const budgetMs = args.budgetMs ?? STEP_BUDGET_MS;
-  const exchange: any[] = [{ role: "user", content: args.input }];
-  const result: LoopResult = { note: "", rounds: 0, inputTokens: 0, outputTokens: 0, stopped: "round_cap" };
+  const first = takesCacheBreakpoints(args.model)
+    ? [{ type: "input_text", text: args.input, prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }]
+    : args.input;
+  const exchange: any[] = [{ role: "user", content: first }];
+  const result: LoopResult = { note: "", rounds: 0, usage: noUsage(), stopped: "round_cap" };
 
   while (result.rounds < maxRounds) {
     if (clock() - startedAt >= budgetMs) {
@@ -55,13 +65,13 @@ export async function runAgentLoop(args: {
             instructions: args.instructions,
             input: exchange,
             tools: args.tools,
+            ...(args.cacheKey ? { prompt_cache_key: args.cacheKey } : {}),
           },
           signal
         ),
       args.timeoutMs ?? MODEL_TIMEOUT_MS
     );
-    result.inputTokens += body.usage?.input_tokens ?? 0;
-    result.outputTokens += body.usage?.output_tokens ?? 0;
+    addUsage(result.usage, usageOf(body));
     exchange.push(...body.output);
     result.note = textOf(body) ?? result.note;
     const calls = body.output.filter((item: any) => item?.type === "function_call");

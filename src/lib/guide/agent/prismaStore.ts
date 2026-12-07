@@ -113,12 +113,17 @@ export const prismaGuideStore: GuideStore = {
     return rows[0]?.kind ?? null;
   },
 
-  async addCounts(runId, c) {
+  async addCounts(runId, c, step) {
+    // Counts only: the same numbers, kept per step so the heartbeat and the actions step can be priced apart.
+    const stepCounts = JSON.stringify(c);
     await prisma.$executeRaw`
       UPDATE "GuideRun" SET
         "entriesNew" = "entriesNew" + ${c.entriesNew}, "filesWritten" = "filesWritten" + ${c.filesWritten}, "searches" = "searches" + ${c.searches},
         "actionsSaved" = "actionsSaved" + ${c.actionsSaved}, "actionsRefused" = "actionsRefused" + ${c.actionsRefused},
-        "inputTokens" = "inputTokens" + ${c.inputTokens}, "outputTokens" = "outputTokens" + ${c.outputTokens}
+        "inputTokens" = "inputTokens" + ${c.inputTokens}, "outputTokens" = "outputTokens" + ${c.outputTokens},
+        "cachedTokens" = "cachedTokens" + ${c.cachedTokens}, "reasoningTokens" = "reasoningTokens" + ${c.reasoningTokens},
+        "costCents" = "costCents" + ${c.costCents},
+        "steps" = COALESCE("steps", '{}'::jsonb) || jsonb_build_object(${step}::text, ${stepCounts}::jsonb)
       WHERE "id" = ${runId}`;
   },
 

@@ -1,7 +1,7 @@
 import { BOOK_NAME_TO_CODE } from "@/lib/bible/bookCodes";
 import type { Entry } from "./entries";
 import type { ModelCall } from "./model";
-import { textOf } from "./model";
+import { textOf, usageOf, type Usage } from "./model";
 
 /**
  * The agent's web search (contract §11). A search is a separate request that is sent only the query,
@@ -51,7 +51,7 @@ export function refuseQuery(query: string, names: Set<string>): string | null {
 }
 
 /** One search, sent only the query and what it is looking for. */
-export async function searchWeb(callModel: ModelCall, model: string, query: string, lookingFor: string, today: string, signal: AbortSignal): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
+export async function searchWeb(callModel: ModelCall, model: string, query: string, lookingFor: string, today: string, signal: AbortSignal): Promise<{ text: string; usage: Usage }> {
   const body = await callModel(
     {
       model,
@@ -62,5 +62,5 @@ export async function searchWeb(callModel: ModelCall, model: string, query: stri
     },
     signal
   );
-  return { text: textOf(body) ?? "Nothing found.", inputTokens: body.usage?.input_tokens ?? 0, outputTokens: body.usage?.output_tokens ?? 0 };
+  return { text: textOf(body) ?? "Nothing found.", usage: usageOf(body) };
 }

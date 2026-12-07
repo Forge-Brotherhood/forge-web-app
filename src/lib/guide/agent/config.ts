@@ -37,6 +37,26 @@ export const TIERS = {
   free: { passesPerMonth: 4, searchesPerStep: 0, everyDays: 7, ownActions: 2 },
 } as const;
 
+/**
+ * Dollars per million tokens. Input and output are OpenAI's list prices as src/lib/evals/cost.ts and
+ * src/lib/church/knowledge/model.ts keep them. Cached input is not priced anywhere in the code base:
+ * it is taken here as a tenth of input, OpenAI's usual discount; check it before relying on it.
+ */
+export const USD_PER_MILLION: Record<string, { input: number; cachedInput: number; output: number }> = {
+  "gpt-5.5": { input: 5, cachedInput: 0.5, output: 30 },
+  "gpt-6.2-sol": { input: 2, cachedInput: 0.2, output: 10 },
+  "gpt-6-luna": { input: 0.1, cachedInput: 0.01, output: 0.5 },
+};
+/** OpenAI's price for one web search call, in cents ($10 per 1,000), as the town gather counts it. */
+export const SEARCH_CENTS = 1;
+
+/** What a step's tokens and searches cost, in cents. A model not in the table is priced as the dearest one. */
+export const costCents = (model: string, usage: { inputTokens: number; cachedTokens: number; outputTokens: number }, searches: number): number => {
+  const price = USD_PER_MILLION[model] ?? USD_PER_MILLION["gpt-5.5"];
+  const uncached = Math.max(0, usage.inputTokens - usage.cachedTokens);
+  return (uncached * price.input + usage.cachedTokens * price.cachedInput + usage.outputTokens * price.output) / 10_000 + searches * SEARCH_CENTS;
+};
+
 export const modelFor = (tier: Tier, env: Record<string, string | undefined> = process.env): string =>
   tier === "free" ? env.GUIDE_LIGHT_MODEL?.trim() || CHAT_MODEL : CHAT_MODEL;
 

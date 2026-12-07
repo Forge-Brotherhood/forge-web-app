@@ -948,6 +948,14 @@ model GuideRun {
   actionsRefused Int       @default(0)
   inputTokens    Int       @default(0)
   outputTokens   Int       @default(0)
+  /// Part of inputTokens: read from OpenAI's prompt cache.
+  cachedTokens   Int       @default(0)
+  /// Part of outputTokens: the model's reasoning.
+  reasoningTokens Int      @default(0)
+  /// The run's model calls and searches, priced from the agent's price table (config.ts).
+  costCents      Float     @default(0)
+  /// The same counts for each step, by step name ("heartbeat", "actions", "light"). Numbers and codes only.
+  steps          Json?
   /// A code, e.g. "heartbeat:model_timeout". Never text from the model or the person.
   error          String?
 

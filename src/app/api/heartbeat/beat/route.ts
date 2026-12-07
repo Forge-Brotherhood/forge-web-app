@@ -4,6 +4,7 @@ import { getAuth } from "@/lib/auth";
 import { prismaChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import { prismaChurchChatStore } from "@/lib/church/churchStore";
 import { appNow } from "@/lib/devClock";
+import { beatOffOutput, guideAgentOwnsUser } from "@/lib/guide/agent/switch";
 import { heartbeatModelAllowed } from "@/lib/heartbeat/dailyCap";
 import { callBeatModel } from "@/lib/heartbeat/model";
 import { runBeat } from "@/lib/heartbeat/runBeat";
@@ -22,6 +23,12 @@ export async function POST(request: NextRequest) {
     const authResult = await getAuth();
     if (!authResult) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // The guide agent has replaced this heartbeat for them: an empty beat, which the app applies as nothing to do.
+    if (await guideAgentOwnsUser(authResult.userId, appNow())) {
+      console.info(JSON.stringify({ tag: "api.heartbeat.beat", event: "guide_agent", userId: authResult.userId, latencyMs: Date.now() - startedAt }));
+      return NextResponse.json(beatOffOutput(appNow()), { headers: { "Cache-Control": "no-store" } });
     }
 
     const text = await request.text();

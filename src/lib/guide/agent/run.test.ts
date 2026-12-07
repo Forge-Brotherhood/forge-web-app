@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import type { SharedRecord } from "@/lib/guide/vault/sharedVault";
 import { getKVClient } from "@/lib/kv";
 import type { ModelCall } from "./model";
-import { churchIdOf, runGuideStep, type StepDeps } from "./run";
+import { actionsDue, churchIdOf, runEnd, runGuideStep, type StepDeps } from "./run";
 import type { RunInfo } from "./store";
 
 after(() => getKVClient().disconnect?.());
@@ -62,7 +62,7 @@ function harness(kind: "full" | "light", model: ModelCall, over: Partial<StepDep
   const deps: StepDeps = {
     store: {
       loadRun: async () => run,
-      addCounts: async (_id, c) => void counted.push(c),
+      addCounts: async (_id, c, step) => void counted.push({ ...c, step }),
       countPass: async (_u, month) => void passes.push(month),
       createSends: async (_u, s) => void sends.push(...s),
       endRun: async (_id, status, error) => void ended.push({ status, error }),
@@ -84,6 +84,7 @@ function harness(kind: "full" | "light", model: ModelCall, over: Partial<StepDep
     callModel: model,
     prompt: (name) => `instructions for ${name}`,
     resolveBlock: async () => ({ ok: false, reason: "no" }),
+    resolveCard: async () => ({ ok: false, reason: "no" }),
     log: (event) => logs.push(JSON.stringify(event)),
     now: () => NOW,
     newId: () => `55555555-5555-4555-8555-55555555555${n++}`,
@@ -111,11 +112,24 @@ test("the actions step saves its actions with the folder in one call and schedul
   const h = harness("full", scripted([[call("send_action", sendArgs, "a"), call("write_file", { path: "tries.md", content: "sent" }, "w")], [say("done")]]));
   assert.equal(await runGuideStep("actions", "run-1", h.deps), "ok");
   assert.equal(h.saves.length, 1);
-  assert.deepEqual(h.saves[0].map((w) => w.collection), ["guide_file", "guide_action"]);
+  assert.deepEqual(h.saves[0].map((w) => `${w.collection}/${w.id.slice(0, 8)}`), ["guide_file/tries.md", "guide_state/actions", "guide_action/55555555"]);
   assert.equal(h.sends.length, 1);
   assert.equal(h.sends[0].sealed, "sealed(9:guide_push/user-1:55555555-5555-4555-8555-555555555550)");
   assert.equal(h.sends[0].sendAt.toISOString(), "2026-12-08T13:00:00.000Z");
   assert.ok(h.keys.push.every((b) => b === 0));
+});
+
+test("a step records its tokens, cached and reasoning tokens, rounds and cost under its own name", async () => {
+  const usage = { input_tokens: 10_000, input_tokens_details: { cached_tokens: 6_000 }, output_tokens: 1_000, output_tokens_details: { reasoning_tokens: 400 } };
+  const rounds = [[call("write_file", { path: "who.md", content: "x" })], [say("done")]];
+  let i = 0;
+  const h = harness("full", async () => ({ output: rounds[i++], usage }));
+  assert.equal(await runGuideStep("heartbeat", "run-1", h.deps), "ok");
+  const c = h.counted[0] as any;
+  assert.equal(c.step, "heartbeat");
+  assert.deepEqual([c.inputTokens, c.cachedTokens, c.outputTokens, c.reasoningTokens, c.rounds], [20_000, 12_000, 2_000, 800, 2]);
+  // CHAT_MODEL (gpt-5.5 unless set): 8,000 uncached at $5, 12,000 cached at $0.50, 2,000 out at $30 per million.
+  if (!process.env.CHAT_MODEL) assert.equal(Math.round(c.costCents * 100) / 100, 10.6);
 });
 
 test("a step that fails part way saves nothing, records a code only, and zeroes the keys", async () => {
@@ -177,4 +191,43 @@ test("a run that is not running is left alone", async () => {
 test("the church comes from a shared church record not kept private", () => {
   assert.equal(churchIdOf(records), "church-1");
   assert.equal(churchIdOf([{ ...records[1], value: { type: "church", value: { church: { status: "has", churchId: "c", keepPrivate: true } } } }]), null);
+});
+
+test("the actions step is skipped without a model call when nothing is near, due or answered", async () => {
+  let called = false;
+  const quiet: SharedRecord[] = [
+    ...records.filter((r) => r.collection !== "guide_file"),
+    { collection: "guide_file", id: "ideas.md", value: { path: "ideas.md", content: "1. **Plan:** reading, 2026-12-20. new." }, updatedAt: NOW },
+    { collection: "guide_state", id: "actions", value: { seen: ["journal:old", "journal:j1", "church:info"] }, updatedAt: NOW },
+  ];
+  const h = harness("full", async () => ((called = true), { output: [] }), { listShared: async () => ({ records: quiet, skipped: 0 }) });
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "no_actions_due");
+  assert.equal(called, false);
+  assert.equal(h.saves.length, 0);
+  assert.equal((h.counted[0] as any).rounds, 0);
+  assert.equal((h.counted[0] as any).step, "actions");
+  assert.deepEqual(h.ended, [], "the Workflow ends it as done");
+});
+
+test("each thing that makes the actions step run", () => {
+  const today = "2026-12-07";
+  const base = { actionsSeen: new Set(["note:1"]), entries: [{ id: "note:1" }], ideas: "1. **Plan:** work, 2026-12-11. sent 2026-12-01.", coming: [], today };
+  assert.equal(actionsDue(base), null);
+  assert.equal(actionsDue({ ...base, actionsSeen: null }), "first");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, { id: "answer:abcd1234" }] }), "answer");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, { id: "sent:abcd1234" }] }), "unanswered");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, { id: "note:2" }] }), null, "a new note alone waits for the next day that is near");
+  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-10. next follow-up 2026-12-10." }), "idea_day");
+  assert.equal(actionsDue({ ...base, ideas: "**Opportunity:** on 2026-12-08 [note:1]" }), null, "only Plan lines count");
+  const reading = { goalId: "g", day: "2026-12-08", refs: ["JHN:8"], ends: [] };
+  assert.equal(actionsDue({ ...base, coming: [{ ...reading, leadIn: false }] }), "lead_in");
+  assert.equal(actionsDue({ ...base, coming: [{ ...reading, leadIn: true }] }), null);
+  assert.equal(actionsDue({ ...base, coming: [{ ...reading, day: "2026-12-09", leadIn: false }] }), null, "only today and tomorrow");
+});
+
+test("a run always ends as done, skipped or failed", () => {
+  assert.deepEqual(runEnd("ok"), { status: "done", error: null });
+  assert.deepEqual(runEnd("no_actions_due"), { status: "done", error: null });
+  assert.deepEqual(runEnd("nothing_new"), { status: "skipped", error: null });
+  for (const code of ["failed", "no_grant", "missing", "not_running", "step_crashed"]) assert.deepEqual(runEnd(code), { status: "failed", error: code });
 });
