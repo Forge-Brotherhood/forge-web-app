@@ -70,8 +70,11 @@ export interface HeartbeatStore {
   ackOutbox(userId: string, ids: string[]): Promise<number>;
 
   // MARK: Cron
-  /** Users that are enabled, hold an unexpired grant and a brief written after `writtenAfter`, and are due. Leased until `leaseUntil`. */
-  claimDue(now: Date, writtenAfter: Date, limit: number, leaseUntil: Date): Promise<Claimed[]>;
+  /**
+   * Users that are enabled, hold an unexpired grant and a brief written after `writtenAfter`, and are due. Leased until `leaseUntil`.
+   * With `skipGuided`, users who hold a live guide grant are left out: the guide agent has taken over for them.
+   */
+  claimDue(now: Date, writtenAfter: Date, limit: number, leaseUntil: Date, skipGuided?: boolean): Promise<Claimed[]>;
   /** Users whose grant has expired or whose brief was last written by a device before `writtenBefore`. */
   findLapsed(now: Date, writtenBefore: Date, limit: number): Promise<string[]>;
   loadForRun(userId: string): Promise<RunInput | null>;
