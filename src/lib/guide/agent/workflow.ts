@@ -10,10 +10,16 @@ export async function guideRun(runId: string) {
   const kind = await startRun(runId);
   if (kind === "none") return;
   let status: string;
-  if (kind === "light") status = await lightStep(runId);
-  else {
-    status = await heartbeatStep(runId);
-    if (status === "ok") status = await actionsStep(runId);
+  // A step catches its own errors; this catches a step the platform itself failed (a timeout, a crash),
+  // so the run still ends instead of staying "running".
+  try {
+    if (kind === "light") status = await lightStep(runId);
+    else {
+      status = await heartbeatStep(runId);
+      if (status === "ok") status = await actionsStep(runId);
+    }
+  } catch {
+    status = "step_crashed";
   }
   await endRun(runId, status);
 }

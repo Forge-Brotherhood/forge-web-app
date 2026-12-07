@@ -44,6 +44,7 @@ export type SessionInput = {
   standing: string[];
   entries: Entry[];
   around: Entry[];
+  /** Entry ids this kind of step has had before: the heartbeat's (guide_state "seen"), or the actions step's ("actions"). */
   seen: Set<string>;
   files: Record<string, string>;
   /** Stored actions whose day has not passed. */
@@ -76,7 +77,8 @@ export type SessionCounts = Usage & {
   costCents: number;
 };
 
-export type SessionResult = { folder: Folder; actions: GuideAction[]; seen: string[] | null; counts: SessionCounts };
+/** `seen`: every entry id this step was given, kept as guide_state "seen" (heartbeat, light) or "actions". */
+export type SessionResult = { folder: Folder; actions: GuideAction[]; seen: string[]; counts: SessionCounts };
 
 const WRITE_FILE = {
   type: "function",
@@ -110,13 +112,42 @@ const SHOW_BLOCK = {
 const section = (title: string, lines: string[]) => `## ${title}\n\n${lines.length ? lines.join("\n") : "Nothing."}`;
 const lines = (entries: Entry[]) => entries.map((e) => e.line);
 
+/** ideas.md's strongest ideas: everything before "## For breadth", or the first twelve items when it has no such heading. */
+export function strongestIdeas(ideas: string): string {
+  const breadth = ideas.search(/^#+\s*for breadth/im);
+  if (breadth >= 0) return ideas.slice(0, breadth);
+  const thirteenth = ideas.search(/^\s*13\.\s/m);
+  return thirteenth >= 0 ? ideas.slice(0, thirteenth) : ideas;
+}
+
+/**
+ * What the actions step is told about the person once it has chosen before: what is new since then,
+ * the entries its strongest ideas cite, and every answer and unanswered send, not the whole history.
+ * The judging rests on ideas.md, which the heartbeat has just rewritten from every entry; the entries
+ * are there for the person's own words in what it writes, and for their signals.
+ */
+function actionsKnown(s: SessionInput, folder: Folder): string {
+  const all = [...s.entries, ...s.around];
+  const fresh = all.filter((e) => !s.seen.has(e.id));
+  const top = strongestIdeas(folder.files.get("ideas.md") ?? "");
+  const cited = all.filter((e) => s.seen.has(e.id) && top.includes(e.id));
+  const signals = all.filter((e) => s.seen.has(e.id) && !top.includes(e.id) && /^(answer|sent):/.test(e.id));
+  return [
+    `# NEW SINCE YOU LAST CHOSE\n\n${lines(fresh).join("\n") || "Nothing."}`,
+    `# WHAT YOUR STRONGEST IDEAS REST ON\n\n${lines(cited).join("\n") || "Nothing."}`,
+    `# THEIR ANSWERS, AND WHAT IS STILL UNANSWERED\n\n${lines(signals).join("\n") || "Nothing more."}`,
+  ].join("\n\n");
+}
+
 function inputFor(s: SessionInput, folder: Folder): string {
   const now = `# NOW\n\n${[s.first, ...s.standing].join("\n")}`;
   const isNew = (e: Entry) => !s.seen.has(e.id);
   const known =
-    s.kind === "actions" || s.seen.size === 0
-      ? `# WHAT YOU KNOW\n\n${s.kind !== "actions" ? "This is your first time with this person, so all of it is new.\n\n" : ""}${section("About them", lines(s.entries))}\n\n${section("Around them", lines(s.around))}`
-      : `# NEW SINCE LAST TIME\n\n${section("About them", lines(s.entries.filter(isNew)))}\n\n${section("Around them", lines(s.around.filter(isNew)))}\n\n# WHAT YOU HAD ALREADY SEEN\n\n${section("About them", lines(s.entries.filter((e) => !isNew(e))))}\n\n${section("Around them", lines(s.around.filter((e) => !isNew(e))))}`;
+    s.kind === "actions" && s.seen.size > 0
+      ? actionsKnown(s, folder)
+      : s.seen.size === 0
+        ? `# WHAT YOU KNOW\n\n${s.kind !== "actions" ? "This is your first time with this person, so all of it is new.\n\n" : ""}${section("About them", lines(s.entries))}\n\n${section("Around them", lines(s.around))}`
+        : `# NEW SINCE LAST TIME\n\n${section("About them", lines(s.entries.filter(isNew)))}\n\n${section("Around them", lines(s.around.filter(isNew)))}\n\n# WHAT YOU HAD ALREADY SEEN\n\n${section("About them", lines(s.entries.filter((e) => !isNew(e))))}\n\n${section("Around them", lines(s.around.filter((e) => !isNew(e))))}`;
   const planned = `# ALREADY PLANNED\n\n${
     s.planned.map((a) => `- ${a.day} ${a.time}, ${a.thread}: ${a.idea}${a.push ? " (with a notification)" : ""} [id ${a.id.slice(0, 8)}]`).join("\n") || "Nothing."
   }`;
@@ -236,7 +267,7 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   return {
     folder,
     actions,
-    seen: s.kind === "actions" ? null : [...s.entries, ...s.around].map((e) => e.id),
+    seen: [...s.entries, ...s.around].map((e) => e.id),
     counts,
   };
 }

@@ -7,9 +7,8 @@ import { renderEntries } from "./entries";
 import { postResponses } from "./model";
 import { prismaGuideStore } from "./prismaStore";
 import { guidePrompt } from "./prompts";
-import { runGuideStep, type StepDeps, type StepStatus } from "./run";
+import { runEnd, runGuideStep, type StepDeps, type StepStatus } from "./run";
 import { OPENING_BLOCK_KINDS, type StepKind } from "./session";
-import type { RunStatus } from "./store";
 
 /**
  * The Workflow's steps (heartbeat-agent-contract.md §10). Each takes the run id and returns only a
@@ -78,7 +77,7 @@ lightStep.maxRetries = 0;
 /** Ends the run from the last step's status. A run a step already failed keeps its error code. */
 export async function endRun(runId: string, status: string): Promise<void> {
   "use step";
-  const ended: RunStatus = status === "ok" ? "done" : status === "nothing_new" ? "skipped" : "failed";
-  await prismaGuideStore.endRun(runId, ended, ended === "failed" ? status : null, appNow());
-  console.info(JSON.stringify({ tag: "guide.run", runId, status: ended, code: status }));
+  const ended = runEnd(status);
+  await prismaGuideStore.endRun(runId, ended.status, ended.error, appNow());
+  console.info(JSON.stringify({ tag: "guide.run", runId, status: ended.status, code: status }));
 }

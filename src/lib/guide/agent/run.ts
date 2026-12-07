@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { ShowBlockResult } from "@/lib/guide/uiBlocks";
 import type { GuideKeys, SharedRecord } from "@/lib/guide/vault/sharedVault";
-import { localParts, zonedInstant } from "@/lib/heartbeat/rules";
+import { addDays, localParts, zonedInstant } from "@/lib/heartbeat/rules";
 import { guideActionSchema, type GuideAction } from "./action";
 import { TIERS, modelFor } from "./config";
 import type { Entry } from "./entries";
 import { folderWrites } from "./folder";
 import { GuideModelError, type ModelCall } from "./model";
 import type { PromptName } from "./prompts";
-import { planGoals, type PlanGoal } from "./schedule";
-import { runGuideSession, type StepKind } from "./session";
-import type { GuideStore } from "./store";
+import { comingReadings, planGoals, type ComingReading, type PlanGoal } from "./schedule";
+import { runGuideSession, type SessionCounts, type StepKind } from "./session";
+import type { GuideStore, RunStatus } from "./store";
 
 /**
  * One Workflow step of a guide run (heartbeat-agent-contract.md §5, §10): load the run, unwrap the
@@ -41,7 +41,38 @@ export const READ_COLLECTIONS = [
   "guide_action_status",
 ];
 
-export type StepStatus = "ok" | "nothing_new" | "no_grant" | "missing" | "not_running" | "failed";
+export type StepStatus = "ok" | "nothing_new" | "no_actions_due" | "no_grant" | "missing" | "not_running" | "failed";
+
+/** The guide_state record of the entry ids a kind of step has had: the heartbeat's and the light pass's, or the actions step's. */
+const seenId = (kind: StepKind) => (kind === "actions" ? "actions" : "seen");
+
+const DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
+
+/**
+ * Why the actions step should run, or null to skip it without calling the model. It runs when it has
+ * never run; when an answer, or a send that went unanswered, has come in since it last ran; when a
+ * Plan line in ideas.md names a day from today to three days ahead (an idea's day or its follow-up);
+ * or when a goal's reading today or tomorrow has no lead-in.
+ */
+export function actionsDue(args: { actionsSeen: Set<string> | null; entries: { id: string }[]; ideas: string; coming: ComingReading[]; today: string }): string | null {
+  if (!args.actionsSeen) return "first";
+  const fresh = args.entries.filter((e) => !args.actionsSeen!.has(e.id));
+  if (fresh.some((e) => e.id.startsWith("answer:"))) return "answer";
+  if (fresh.some((e) => e.id.startsWith("sent:"))) return "unanswered";
+  const soon = addDays(args.today, 3);
+  const planDays = args.ideas.split("\n").filter((line) => /plan:/i.test(line)).flatMap((line) => line.match(DATE) ?? []);
+  if (planDays.some((day) => day >= args.today && day <= soon)) return "idea_day";
+  if (args.coming.some((c) => c.day <= addDays(args.today, 1) && !c.leadIn)) return "lead_in";
+  return null;
+}
+
+/** How a run ends from its last step's status (contract §10): done, skipped, or failed with the status as its code. */
+export const runEnd = (status: string): { status: RunStatus; error: string | null } => {
+  const ended: RunStatus = status === "ok" || status === "no_actions_due" ? "done" : status === "nothing_new" ? "skipped" : "failed";
+  return { status: ended, error: ended === "failed" ? status : null };
+};
+
+const NO_COUNTS: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, costCents: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 };
 
 export type StepDeps = {
   store: Pick<GuideStore, "loadRun" | "addCounts" | "countPass" | "createSends" | "endRun">;
@@ -106,12 +137,12 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     const now = deps.now();
     const { records, skipped } = await deps.listShared(run.userId, keys.shared, READ_COLLECTIONS);
     const files: Record<string, string> = {};
-    let seen = new Set<string>();
+    let seen: Set<string> | null = null;
     const stored: GuideAction[] = [];
     for (const r of records) {
       const value = r.value as any;
       if (r.collection === "guide_file" && typeof value?.content === "string") files[r.id] = value.content;
-      else if (r.collection === "guide_state" && r.id === "seen" && Array.isArray(value?.seen)) seen = new Set(value.seen.filter((id: unknown) => typeof id === "string"));
+      else if (r.collection === "guide_state" && r.id === seenId(kind) && Array.isArray(value?.seen)) seen = new Set(value.seen.filter((id: unknown) => typeof id === "string"));
       else if (r.collection === "guide_action") {
         const parsed = guideActionSchema.safeParse(value);
         if (parsed.success) stored.push(parsed.data);
@@ -122,7 +153,18 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     const { first, standing, entries } = deps.renderEntries(records, now, run.timezone);
     const churchId = churchIdOf(records);
     const around = await deps.aroundEntries(churchId, now);
-    const fresh = [...entries, ...around].filter((e) => !seen.has(e.id)).length;
+    const fresh = [...entries, ...around].filter((e) => !seen?.has(e.id)).length;
+    const planned = stored.filter((a) => a.day >= today);
+    const goals = planGoals(records);
+
+    if (kind === "actions") {
+      const why = actionsDue({ actionsSeen: seen, entries: [...entries, ...around], ideas: files["ideas.md"] ?? "", coming: comingReadings(goals, planned, today, 2), today });
+      if (!why) {
+        await deps.store.addCounts(runId, NO_COUNTS, kind);
+        log({ status: "no_actions_due", records: records.length, skipped });
+        return "no_actions_due";
+      }
+    }
 
     if (kind === "light") {
       if (fresh === 0) {
@@ -143,9 +185,9 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       standing,
       entries,
       around,
-      seen,
+      seen: seen ?? new Set(),
       files,
-      planned: stored.filter((a) => a.day >= today),
+      planned,
       townSet: kind === "light" && churchId ? await deps.townSet(churchId, now) : [],
       timezone: run.timezone,
       quiet: { start: run.quietStart, end: run.quietEnd },
@@ -153,7 +195,7 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       searches: kind === "light" ? TIERS.free.searchesPerStep : TIERS.plus.searchesPerStep,
       callModel: deps.callModel,
       resolveBlock: (json, blockId) => deps.resolveBlock(run.userId, json, blockId),
-      goals: planGoals(records),
+      goals,
       passagesRead: passagesReadOf(entries),
       resolveCard: (json, kind, blockId, goals) => deps.resolveCard(run.userId, json, kind, blockId, goals),
       newId: deps.newId ?? randomUUID,
@@ -165,7 +207,7 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       .map((a) => ({ actionId: a.id, sendAt: zonedInstant(a.day, a.time, run.timezone), sealed: deps.sealWith(keys!.push, "guide_push", run.userId, { actionId: a.id, title: a.push!.title, body: a.push!.body }) }));
     const writes = [
       ...folderWrites(result.folder, now),
-      ...(result.seen ? [{ collection: "guide_state", id: "seen", value: { seen: result.seen, updatedAt: now.toISOString() } }] : []),
+      { collection: "guide_state", id: seenId(kind), value: { seen: result.seen, updatedAt: now.toISOString() } },
       ...result.actions.map((a) => ({ collection: "guide_action", id: a.id, value: a })),
     ];
     if (writes.length) await deps.saveShared(run.userId, keys.shared, writes);
