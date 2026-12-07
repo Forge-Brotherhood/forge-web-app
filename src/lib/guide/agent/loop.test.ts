@@ -1,0 +1,234 @@
+// The agent loop with a scripted model, its folder and its search guard (heartbeat-agent-contract.md
+// §5, §11). No real model or network. Invented data only. Importing the card code opens the KV
+// client, which is closed after the tests so the process exits.
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { getKVClient } from "@/lib/kv";
+import { MAX_FILE_CHARS, MAX_FILES } from "./config";
+import { newFolder, writeFile } from "./folder";
+import { runAgentLoop } from "./loop";
+import { GUIDE_SOUL } from "@/lib/guide/soul";
+import { GuideModelError, type ModelCall, type ModelResponse } from "./model";
+import { guidePrompt } from "./prompts";
+import { namesOf, refuseQuery } from "./search";
+import { runGuideSession, type SessionInput } from "./session";
+
+after(() => getKVClient().disconnect?.());
+
+const call = (name: string, args: unknown, id = name): any => ({ type: "function_call", name, call_id: id, arguments: JSON.stringify(args) });
+const say = (text: string): any => ({ type: "message", content: [{ type: "output_text", text }] });
+
+/** A model that answers from a script, round by round, and keeps every request it was sent. */
+function scripted(rounds: any[][]): { model: ModelCall; requests: any[] } {
+  const requests: any[] = [];
+  return {
+    requests,
+    model: async (body) => {
+      requests.push(JSON.parse(JSON.stringify(body)));
+      return { output: rounds[requests.length - 1] ?? [say("Done.")], usage: { input_tokens: 10, output_tokens: 5 } } as ModelResponse;
+    },
+  };
+}
+
+test("the loop runs tools until the model stops, replaying the whole exchange each round", async () => {
+  const { model, requests } = scripted([[call("note", { a: 1 })], [say("All done.")]]);
+  const seen: unknown[] = [];
+  const result = await runAgentLoop({ callModel: model, model: "m", effort: "medium", instructions: "be good", input: "hello", tools: [], handle: async (_name, args) => (seen.push(args), "ok") });
+  assert.deepEqual(seen, [{ a: 1 }]);
+  assert.equal(result.stopped, "done");
+  assert.equal(result.note, "All done.");
+  assert.equal(result.rounds, 2);
+  assert.deepEqual([result.inputTokens, result.outputTokens], [20, 10]);
+  assert.equal(requests[0].include[0], "reasoning.encrypted_content");
+  // Round two carries the user's input, the model's call and the tool's answer.
+  assert.deepEqual(requests[1].input.map((i: any) => i.type ?? i.role), ["user", "function_call", "function_call_output"]);
+  assert.equal(requests[1].input[2].output, "ok");
+});
+
+test("the loop stops at the round cap", async () => {
+  const forever: ModelCall = async () => ({ output: [call("again", {})] });
+  const result = await runAgentLoop({ callModel: forever, model: "m", effort: "e", instructions: "", input: "", tools: [], handle: async () => "ok", maxRounds: 3 });
+  assert.equal(result.rounds, 3);
+  assert.equal(result.stopped, "round_cap");
+});
+
+test("a model call that runs out of time is aborted and fails as model_timeout", async () => {
+  let aborted = false;
+  const slow: ModelCall = (_body, signal) =>
+    new Promise((resolve) => {
+      signal.addEventListener("abort", () => (aborted = true));
+      setTimeout(() => resolve({ output: [] }), 1000);
+    });
+  await assert.rejects(
+    runAgentLoop({ callModel: slow, model: "m", effort: "e", instructions: "", input: "", tools: [], handle: async () => "ok", timeoutMs: 20 }),
+    (error: unknown) => error instanceof GuideModelError && error.code === "model_timeout"
+  );
+  assert.ok(aborted);
+});
+
+test("a failing model call fails by code, without its message", async () => {
+  const broken: ModelCall = async () => {
+    throw new Error("upstream said: Ruth's private words");
+  };
+  await assert.rejects(runAgentLoop({ callModel: broken, model: "m", effort: "e", instructions: "", input: "", tools: [], handle: async () => "ok" }), (error: unknown) => error instanceof GuideModelError && error.message === "model_failed");
+});
+
+test("bad arguments come back to the model as text", async () => {
+  const { model, requests } = scripted([[{ type: "function_call", name: "x", call_id: "c", arguments: "{oops" }]]);
+  await runAgentLoop({ callModel: model, model: "m", effort: "e", instructions: "", input: "", tools: [], handle: async () => "ok" });
+  assert.match(requests[1].input[2].output, /not valid JSON/);
+});
+
+test("the folder refuses writes over its limits, with words the agent can act on", () => {
+  const folder = newFolder({});
+  assert.match(writeFile(folder, "../secrets.txt", "x")!, /named like/);
+  assert.match(writeFile(folder, "ideas.md", "x".repeat(MAX_FILE_CHARS + 1))!, /at most 40000 characters/);
+  for (let i = 0; i < MAX_FILES; i++) assert.equal(writeFile(folder, `f${i}.md`, "x"), null);
+  assert.match(writeFile(folder, "one-more.md", "x")!, /at most 20 files/);
+  assert.equal(writeFile(folder, "f0.md", ""), null);
+  assert.equal(folder.files.has("f0.md"), false);
+  assert.ok(folder.written.has("f0.md"));
+  const full = newFolder({ "a.md": "x".repeat(39_000), "b.md": "x".repeat(39_000), "c.md": "x".repeat(39_000) });
+  assert.match(writeFile(full, "d.md", "x".repeat(5_000))!, /120000 characters in all/);
+});
+
+test("a search may not name the person or anyone named in their own words", () => {
+  const first = "Today is Monday 7 December 2026, 9:00 in the morning, in Millbrook. The person's first name is Hannah.";
+  const entries = [
+    { id: "note:1", line: '[note:1] 6 Dec, on John 3:16: "Pray for Tomas before his interview. God is faithful."' },
+    { id: "journal:1", line: '[journal:1] 6 Dec, titled "Advent": "Grateful. Want to bring Lena to Grace Chapel."' },
+  ];
+  const around = [{ id: "church:info", line: "[church:info] Their church is Grace Chapel, in Millbrook." }];
+  const names = namesOf(first, entries, around);
+  assert.ok(names.has("hannah") && names.has("tomas") && names.has("lena"));
+  assert.ok(!names.has("god") && !names.has("grace") && !names.has("millbrook") && !names.has("john") && !names.has("pray"));
+  assert.match(refuseQuery("volunteering for hannah millbrook", names)!, /names a person/);
+  assert.match(refuseQuery("Tomas's interview tips", names)!, /names a person/);
+  assert.equal(refuseQuery("Grace Chapel Millbrook carol service times", names), null);
+});
+
+const session = (over: Partial<SessionInput>): SessionInput => ({
+  kind: "actions",
+  runId: "run-12345678",
+  now: new Date("2026-12-07T15:00:00Z"),
+  model: "m",
+  instructions: "act",
+  first: "Today is Monday 7 December 2026, 10:00 in the morning, in Millbrook. The person's first name is Hannah.",
+  standing: [],
+  entries: [{ id: "note:1", line: '[note:1] 6 Dec: "Pray for Tomas."' }],
+  around: [],
+  seen: new Set(),
+  files: { "ideas.md": "1. A reading for the table." },
+  planned: [],
+  townSet: [],
+  timezone: "America/New_York",
+  quiet: { start: "21:30", end: "07:00" },
+  sendTimes: [],
+  searches: 3,
+  callModel: scripted([]).model,
+  resolveBlock: async () => ({ ok: true, block: { id: "b", kind: "prayer_card" } as any }),
+  newId: () => "33333333-3333-4333-8333-333333333333",
+  ...over,
+});
+const sendArgs = (over: object = {}) => ({
+  idea: "1",
+  thread: "Advent at home",
+  day: "2026-12-07",
+  time: "18:00",
+  follows: null,
+  surface: "conversation",
+  target_goal: null,
+  push: { title: "For your table", body: "A reading for supper." },
+  card: null,
+  opening: [{ kind: "text", text: "Here it is.", block: null }],
+  choices: ["Thanks"],
+  plan: { after: "a", until: "2026-12-09", guess: "", learns: "", why: "w" },
+  activity: null,
+  ...over,
+});
+
+test("a refused action goes back to the model as text, and the fixed one is kept", async () => {
+  const { model, requests } = scripted([[call("send_action", sendArgs({ time: "23:00" }), "c1")], [call("send_action", sendArgs(), "c2")], [say("Sent one.")]]);
+  const result = await runGuideSession(session({ callModel: model }));
+  assert.match(requests[1].input.at(-1).output, /quiet hours/);
+  assert.match(requests[2].input.at(-1).output, /^Sent\. Its id is 33333333/);
+  assert.equal(result.actions.length, 1);
+  assert.deepEqual([result.counts.actionsSaved, result.counts.actionsRefused], [1, 1]);
+});
+
+test("a search that names the person is refused in code and never sent", async () => {
+  const { model, requests } = scripted([[call("search_web", { query: "gifts for Tomas", looking_for: "x" })], [say("ok")]]);
+  const result = await runGuideSession(session({ kind: "heartbeat", callModel: model }));
+  assert.equal(requests.length, 2, "no search request was made");
+  assert.match(requests[1].input.at(-1).output, /names a person/);
+  assert.equal(result.counts.searches, 0);
+});
+
+test("a search is a separate request sent only the query, and its addresses become sources", async () => {
+  const { model, requests } = scripted([
+    [call("search_web", { query: "Millbrook food bank volunteer hours", looking_for: "hours" }, "s")],
+    [say("Food bank open Saturdays 9 to 12. https://millbrook-food.example/volunteer")],
+    [call("send_action", sendArgs({ opening: [{ kind: "text", text: "Sign up: https://millbrook-food.example/volunteer", block: null }] }), "a")],
+    [say("done")],
+  ]);
+  const result = await runGuideSession(session({ callModel: model }));
+  const search = requests[1];
+  assert.deepEqual(search.tools, [{ type: "web_search" }]);
+  assert.ok(!JSON.stringify(search).includes("Tomas") && !JSON.stringify(search).includes("Hannah"));
+  assert.equal(result.actions.length, 1);
+  assert.equal(result.counts.searches, 1);
+});
+
+test("the heartbeat is told what is new and remembers every entry as seen; the actions step leaves seen alone", async () => {
+  const { model, requests } = scripted([[say("ok")]]);
+  const entries = [
+    { id: "note:1", line: "[note:1] old" },
+    { id: "note:2", line: "[note:2] new" },
+  ];
+  const beat = await runGuideSession(session({ kind: "heartbeat", callModel: model, entries, seen: new Set(["note:1"]) }));
+  assert.match(requests[0].input[0].content, /# NEW SINCE LAST TIME[\s\S]*\[note:2\] new[\s\S]*# WHAT YOU HAD ALREADY SEEN[\s\S]*\[note:1\] old/);
+  assert.deepEqual(beat.seen, ["note:1", "note:2"]);
+  assert.equal(beat.counts.entriesNew, 1);
+  assert.ok(!requests[0].tools.some((t: any) => t.name === "send_action"));
+  const acts = await runGuideSession(session({ callModel: scripted([[say("ok")]]).model }));
+  assert.equal(acts.seen, null);
+});
+
+test("the light pass has no search, adds at most two actions of its own, and may pick from the town's set", async () => {
+  const town = [
+    {
+      surface: "conversation",
+      push: null,
+      card: { title: "Carols on the green", body: "An evening of carols.", chips: [] },
+      opening: [{ kind: "text", text: "Carols on Saturday." }],
+      choices: ["We'll go"],
+      plan: { after: "a", until: "2026-12-13", learns: "", why: "town" },
+    },
+  ];
+  let n = 0;
+  const { model, requests } = scripted([
+    [
+      call("send_action", sendArgs({ thread: "one", push: null }), "1"),
+      call("send_action", sendArgs({ thread: "two", push: null }), "2"),
+      call("send_action", sendArgs({ thread: "three", push: null }), "3"),
+      call("send_action", sendArgs({ thread: "carols", push: null, town: 0 }), "4"),
+    ],
+    [say("ok")],
+  ]);
+  const result = await runGuideSession(session({ kind: "light", searches: 0, callModel: model, townSet: town, newId: () => `44444444-4444-4444-8444-44444444444${n++}` }));
+  assert.ok(!requests[0].tools.some((t: any) => t.name === "search_web"));
+  assert.match(requests[0].input[0].content, /# THE TOWN'S SET THIS WEEK\n\n0\. : Carols on the green/);
+  const outputs = requests[1].input.filter((i: any) => i.type === "function_call_output").map((i: any) => i.output);
+  assert.match(outputs[2], /at most 2 actions of its own/);
+  assert.match(outputs[3], /^Sent/);
+  assert.deepEqual(result.actions.map((a) => a.thread), ["one", "two", "carols"]);
+});
+
+test("each step's instructions load after the soul, with no lab-only parts", () => {
+  for (const name of ["heartbeat", "actions", "light"] as const) {
+    const prompt = guidePrompt(name);
+    assert.ok(prompt.startsWith(GUIDE_SOUL.trim()));
+    assert.match(prompt, /THIS IS NOT A CONVERSATION/);
+    assert.doesNotMatch(prompt, /person building|\[passage:|\| first \| second \|/);
+  }
+});

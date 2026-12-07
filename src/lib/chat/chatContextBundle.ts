@@ -214,6 +214,23 @@ export const chatContextSchema = z.object({
       invitedAt: z.string().datetime({ offset: true }).optional(),
     })
     .optional(),
+  /**
+   * Sent with the first live request of a conversation the guide started from a prepared action
+   * (heartbeat-agent-contract.md §8): what it was for and what the guide planned. Never shown.
+   */
+  preparedAction: z
+    .object({
+      idea: z.string().max(300),
+      thread: z.string().max(80),
+      plan: z.object({
+        after: z.string().max(2000),
+        until: z.string().max(10),
+        guess: z.string().max(1000),
+        learns: z.string().max(1000),
+        why: z.string().max(2000),
+      }),
+    })
+    .optional(),
   /** The user's local date (yyyy-MM-dd), so "today" in a goal is theirs and not the server's. */
   today: z
     .string()
@@ -634,6 +651,21 @@ const buildBibleReaderSelectedStartSystemAddendum = (): string => {
   ].join("\n");
 };
 
+/** How the guide carries on a conversation it opened with a prepared message. */
+export const buildPreparedActionSection = (prepared: NonNullable<ChatContext["preparedAction"]>): string =>
+  [
+    "PREPARED CONVERSATION:",
+    "You started this conversation yourself, with the opening message above, which you prepared for this person in your own time. Carry on from it as you planned below, answering what they said. Never mention the plan or that it was prepared.",
+    `What it carries out: ${prepared.idea}`,
+    `The matter: ${prepared.thread}`,
+    `What you planned to do with each answer: ${prepared.plan.after}`,
+    prepared.plan.guess.trim() ? `The guess it rests on (only a guess; let them put you right): ${prepared.plan.guess}` : "",
+    prepared.plan.learns.trim() ? `What their answer tells you: ${prepared.plan.learns}` : "",
+    `Why it matters for them: ${prepared.plan.why}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
 export function buildChatContextBundle(args: {
   context: ChatContext | undefined;
   entrypoint: ChatEntrypoint;
@@ -730,7 +762,14 @@ export function buildChatContextBundle(args: {
       { role: "system", content: args.answerFormat === "structured" ? TOOL_ENABLED_GUIDE_SYSTEM_PROMPT_STRUCTURED : TOOL_ENABLED_GUIDE_SYSTEM_PROMPT },
       {
         role: "system",
-        content: [injectedInstructions, startAddendum, goalThreadSection, goalSetupSection, args.generalThread && !args.goalThread ? buildGeneralThreadSection(args.generalThread) : ""]
+        content: [
+          injectedInstructions,
+          startAddendum,
+          goalThreadSection,
+          goalSetupSection,
+          args.generalThread && !args.goalThread ? buildGeneralThreadSection(args.generalThread) : "",
+          args.context?.preparedAction ? buildPreparedActionSection(args.context.preparedAction) : "",
+        ]
           .filter(Boolean)
           .join("\n\n"),
       },

@@ -1,0 +1,180 @@
+// A Workflow step with a fake vault, town and model (heartbeat-agent-contract.md §5, §10, §13): the
+// folder, what was seen and the actions are saved in one call or not at all, the keys are zeroed, and
+// nothing readable reaches a log, the run row or the step's result. Invented data only. Importing the
+// card code opens the KV client, which is closed after the tests so the process exits.
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import type { SharedRecord } from "@/lib/guide/vault/sharedVault";
+import { getKVClient } from "@/lib/kv";
+import type { ModelCall } from "./model";
+import { churchIdOf, runGuideStep, type StepDeps } from "./run";
+import type { RunInfo } from "./store";
+
+after(() => getKVClient().disconnect?.());
+
+const SECRET = "Hannah worries about Tomas's job";
+const NOW = new Date("2026-12-07T15:00:00Z"); // 10:00 in New York
+
+const records: SharedRecord[] = [
+  { collection: "journal", id: "j1", value: { title: "Advent", body: SECRET }, updatedAt: NOW },
+  { collection: "life_context", id: "c1", value: { type: "church", value: { church: { status: "has", churchId: "church-1" } } }, updatedAt: NOW },
+  { collection: "guide_file", id: "ideas.md", value: { path: "ideas.md", content: `1. Help with ${SECRET}.`, updatedAt: NOW.toISOString() }, updatedAt: NOW },
+  { collection: "guide_state", id: "seen", value: { seen: ["journal:old"] }, updatedAt: NOW },
+];
+
+const call = (name: string, args: unknown, id = name): any => ({ type: "function_call", name, call_id: id, arguments: JSON.stringify(args) });
+const say = (text: string): any => ({ type: "message", content: [{ type: "output_text", text }] });
+const scripted = (rounds: any[][]): ModelCall => {
+  let i = 0;
+  return async () => {
+    const output = rounds[i++];
+    if (!output) throw new Error(`timeout while writing about ${SECRET}`);
+    return { output, usage: { input_tokens: 100, output_tokens: 50 } };
+  };
+};
+
+const sendArgs = {
+  idea: "1",
+  thread: "work",
+  day: "2026-12-08",
+  time: "08:00",
+  follows: null,
+  surface: "conversation",
+  target_goal: null,
+  push: { title: "Something for this week", body: "I put a few thoughts together." },
+  card: null,
+  opening: [{ kind: "text", text: `About ${SECRET}.`, block: null }],
+  choices: ["Thanks"],
+  plan: { after: "a", until: "2026-12-10", guess: "", learns: "", why: "w" },
+  activity: null,
+};
+
+function harness(kind: "full" | "light", model: ModelCall, over: Partial<StepDeps> = {}) {
+  const logs: string[] = [];
+  const saves: { collection: string; id: string; value: unknown }[][] = [];
+  const sends: { actionId: string; sendAt: Date; sealed: string }[] = [];
+  const ended: { status: string; error: string | null }[] = [];
+  const counted: object[] = [];
+  const passes: string[] = [];
+  const keys = { shared: Buffer.alloc(32, 7), push: Buffer.alloc(32, 9) };
+  const run: RunInfo = { userId: "user-1", tier: kind === "full" ? "plus" : "free", kind, status: "running", timezone: "America/New_York", quietStart: "21:30", quietEnd: "07:00", sendTimes: [] };
+  let n = 0;
+  const deps: StepDeps = {
+    store: {
+      loadRun: async () => run,
+      addCounts: async (_id, c) => void counted.push(c),
+      countPass: async (_u, month) => void passes.push(month),
+      createSends: async (_u, s) => void sends.push(...s),
+      endRun: async (_id, status, error) => void ended.push({ status, error }),
+    },
+    unwrapGuideKeys: async () => keys,
+    listShared: async (_u, key) => (assert.equal(key, keys.shared), { records, skipped: 0 }),
+    saveShared: async (_u, key, writes) => (assert.equal(key[0], 7, "saved while the key is live"), void saves.push(writes)),
+    sealWith: (key, collection, id, value) => `sealed(${key[0]}:${collection}/${id}:${(value as any).actionId})`,
+    renderEntries: () => ({
+      first: "Today is Monday 7 December 2026, 10:00 in the morning. The person's first name is Hannah.",
+      standing: [],
+      entries: [
+        { id: "journal:old", line: "[journal:old] older" },
+        { id: "journal:j1", line: `[journal:j1] "${SECRET}"` },
+      ],
+    }),
+    aroundEntries: async (churchId) => (churchId === "church-1" ? [{ id: "church:info", line: "[church:info] Their church is Grace Chapel." }] : []),
+    townSet: async () => [],
+    callModel: model,
+    prompt: (name) => `instructions for ${name}`,
+    resolveBlock: async () => ({ ok: false, reason: "no" }),
+    log: (event) => logs.push(JSON.stringify(event)),
+    now: () => NOW,
+    newId: () => `55555555-5555-4555-8555-55555555555${n++}`,
+    ...over,
+  };
+  return { deps, logs, saves, sends, ended, counted, passes, keys, run };
+}
+
+const readable = (text: string) => text.includes("Hannah") || text.includes("Tomas") || text.includes("worries");
+
+test("a heartbeat saves its files and what it saw in one call, zeroes the keys, and returns only a status", async () => {
+  const h = harness("full", scripted([[call("write_file", { path: "who.md", content: `Who: ${SECRET}` })], [say(`Wrote about ${SECRET}.`)]]));
+  const status = await runGuideStep("heartbeat", "run-1", h.deps);
+  assert.equal(status, "ok");
+  assert.equal(h.saves.length, 1);
+  assert.deepEqual(h.saves[0].map((w) => `${w.collection}/${w.id}`), ["guide_file/who.md", "guide_state/seen"]);
+  assert.deepEqual((h.saves[0][1].value as any).seen, ["journal:old", "journal:j1", "church:info"]);
+  assert.ok(h.keys.shared.every((b) => b === 0) && h.keys.push.every((b) => b === 0), "keys zeroed");
+  assert.deepEqual(h.ended, []);
+  assert.equal((h.counted[0] as any).entriesNew, 2);
+  assert.ok(!readable(status) && !h.logs.some(readable), "nothing readable logged");
+});
+
+test("the actions step saves its actions with the folder in one call and schedules sealed pushes", async () => {
+  const h = harness("full", scripted([[call("send_action", sendArgs, "a"), call("write_file", { path: "tries.md", content: "sent" }, "w")], [say("done")]]));
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "ok");
+  assert.equal(h.saves.length, 1);
+  assert.deepEqual(h.saves[0].map((w) => w.collection), ["guide_file", "guide_action"]);
+  assert.equal(h.sends.length, 1);
+  assert.equal(h.sends[0].sealed, "sealed(9:guide_push/user-1:55555555-5555-4555-8555-555555555550)");
+  assert.equal(h.sends[0].sendAt.toISOString(), "2026-12-08T13:00:00.000Z");
+  assert.ok(h.keys.push.every((b) => b === 0));
+});
+
+test("a step that fails part way saves nothing, records a code only, and zeroes the keys", async () => {
+  // The model writes a file, then its next call fails.
+  const h = harness("full", scripted([[call("write_file", { path: "who.md", content: SECRET })]]));
+  const status = await runGuideStep("heartbeat", "run-1", h.deps);
+  assert.equal(status, "failed");
+  assert.equal(h.saves.length, 0, "nothing saved");
+  assert.equal(h.sends.length, 0);
+  assert.deepEqual(h.ended, [{ status: "failed", error: "heartbeat:model_failed" }]);
+  assert.ok(h.keys.shared.every((b) => b === 0) && h.keys.push.every((b) => b === 0));
+  assert.ok(!h.logs.some(readable) && !readable(JSON.stringify(h.ended)));
+});
+
+test("a save that fails leaves no pushes and records its code", async () => {
+  const h = harness("full", scripted([[call("send_action", sendArgs)], [say("done")]]), {
+    saveShared: async () => {
+      throw new TypeError(`could not save ${SECRET}`);
+    },
+  });
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "failed");
+  assert.equal(h.sends.length, 0);
+  assert.deepEqual(h.ended, [{ status: "failed", error: "actions:TypeError" }]);
+  assert.ok(!h.logs.some(readable));
+});
+
+test("no grant: nothing is read and the run fails as no_grant", async () => {
+  let listed = false;
+  const h = harness("full", scripted([]), { unwrapGuideKeys: async () => null, listShared: async () => ((listed = true), { records: [], skipped: 0 }) });
+  assert.equal(await runGuideStep("heartbeat", "run-1", h.deps), "no_grant");
+  assert.equal(listed, false);
+  assert.deepEqual(h.ended, [{ status: "failed", error: "heartbeat:no_grant" }]);
+});
+
+test("a light pass with nothing new calls no model and uses no pass", async () => {
+  let called = false;
+  const h = harness("light", async () => ((called = true), { output: [] }), {
+    renderEntries: () => ({ first: "Today is.", standing: [], entries: [{ id: "journal:old", line: "x" }] }),
+    aroundEntries: async () => [],
+  });
+  assert.equal(await runGuideStep("light", "run-1", h.deps), "nothing_new");
+  assert.equal(called, false);
+  assert.deepEqual(h.passes, []);
+  assert.deepEqual(h.ended, [{ status: "skipped", error: null }]);
+});
+
+test("a light pass with something new counts a pass in the local month", async () => {
+  const h = harness("light", scripted([[say("ok")]]));
+  assert.equal(await runGuideStep("light", "run-1", h.deps), "ok");
+  assert.deepEqual(h.passes, ["2026-12"]);
+});
+
+test("a run that is not running is left alone", async () => {
+  const h = harness("full", scripted([]));
+  h.run.status = "failed";
+  assert.equal(await runGuideStep("heartbeat", "run-1", h.deps), "not_running");
+});
+
+test("the church comes from a shared church record not kept private", () => {
+  assert.equal(churchIdOf(records), "church-1");
+  assert.equal(churchIdOf([{ ...records[1], value: { type: "church", value: { church: { status: "has", churchId: "c", keepPrivate: true } } } }]), null);
+});

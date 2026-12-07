@@ -8,10 +8,10 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { DEFAULT_EFFORT, DEFAULT_MODEL, callModel, postToModel, readSample, runsDir, samplesDir, strings, systemPrompt, textOf, type ModelOptions } from "./core";
+import { runAgentLoop } from "@/lib/guide/agent/loop";
+import { DEFAULT_EFFORT, DEFAULT_MODEL, callModel, postToModel, readSample, runsDir, samplesDir, strings, systemPrompt, type ModelOptions } from "./core";
 
 const PROMPT_FILES = { heartbeat: path.join(__dirname, "heartbeat.md"), actions: path.join(__dirname, "actions.md") };
-const MAX_ROUNDS = 16;
 const MAX_SEARCHES = 3;
 const MAX_PUSHES = 4;
 const FILE_NAME = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)?\.md$/i;
@@ -200,41 +200,30 @@ export async function runStep(step: Step, sample: string, options: ModelOptions 
     ...(step === "actions" ? [`# WHAT THE PERSON BUILDING YOU HAS SAID\n\n${feedbackOf(sample).join("\n") || "Nothing about this person yet."}`] : []),
   ].join("\n\n");
 
-  // Nothing is kept at OpenAI, so the whole exchange is sent again each round, the model's own turns included.
-  const exchange: any[] = [{ role: "user", content: input }];
+  // The loop is the app's (src/lib/guide/agent/loop.ts); the lab supplies its own tools, on files on disk.
   const work: Beat["work"] = [];
   const actions: Action[] = [];
-  let note = "";
   let searches = 0;
-  for (let round = 0; round < MAX_ROUNDS; round++) {
-    const body = await postToModel({ model, reasoning: { effort }, include: ["reasoning.encrypted_content"], instructions: systemPrompt(prompt), input: exchange, tools: TOOLS[step] });
-    exchange.push(...body.output);
-    note = textOf(body) ?? note;
-    const calls = body.output.filter((item: any) => item.type === "function_call");
-    if (!calls.length) break;
-    for (const call of calls) {
-      const args = JSON.parse(call.arguments);
-      let result = "Done.";
-      try {
-        if (call.name === "write_file") {
-          writeWorkspaceFile(sample, args.path, args.content);
-          work.push({ tool: "write_file", detail: args.path });
-        } else if (call.name === "search_web") {
-          if (++searches > MAX_SEARCHES) result = "No more searches this time.";
-          else result = await callModel({ model, effort: "low", instructions: SEARCH_INSTRUCTIONS, input: `Search for: ${args.query}\nLooking for: ${args.looking_for}\n${now.split(",")[0]}.`, tools: [{ type: "web_search" }] });
-          work.push({ tool: "search_web", detail: args.query, result });
-        } else {
-          const refused = refusal(args, actions);
-          if (refused) work.push({ tool: "held", detail: `${args.day}, ${args.thread}: ${args.title || args.push || args.idea}`, result: refused });
-          else actions.push(args);
-          result = refused ?? "Sent.";
-        }
-      } catch (error) {
-        result = `That did not work: ${error instanceof Error ? error.message : error}`;
-      }
-      exchange.push({ type: "function_call_output", call_id: call.call_id, output: result });
+  const handle = async (name: string, args: any): Promise<string> => {
+    if (name === "write_file") {
+      writeWorkspaceFile(sample, args.path, args.content);
+      work.push({ tool: "write_file", detail: args.path });
+      return "Done.";
     }
-  }
+    if (name === "search_web") {
+      const result =
+        ++searches > MAX_SEARCHES
+          ? "No more searches this time."
+          : await callModel({ model, effort: "low", instructions: SEARCH_INSTRUCTIONS, input: `Search for: ${args.query}\nLooking for: ${args.looking_for}\n${now.split(",")[0]}.`, tools: [{ type: "web_search" }] });
+      work.push({ tool: "search_web", detail: args.query, result });
+      return result;
+    }
+    const refused = refusal(args, actions);
+    if (refused) work.push({ tool: "held", detail: `${args.day}, ${args.thread}: ${args.title || args.push || args.idea}`, result: refused });
+    else actions.push(args);
+    return refused ?? "Sent.";
+  };
+  const { note } = await runAgentLoop({ callModel: (body, signal) => postToModel(body, signal), model, effort, instructions: systemPrompt(prompt), input, tools: TOOLS[step], handle });
 
   if (step === "heartbeat") {
     fs.mkdirSync(workspaceDir(sample), { recursive: true });
