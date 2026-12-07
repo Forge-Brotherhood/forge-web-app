@@ -59,6 +59,14 @@ test("records are stored as given, replaced by collection and id, and found by i
   assert.deepEqual((await list(users.a, { collection: "highlight" })).map((r) => r.ciphertext), ["h1"]);
 });
 
+test("a record's scope is kept as uploaded, is device when not given, and comes back in listings", async () => {
+  await putRecords(users.a, { records: [{ collection: "journal", id: "j1", ciphertext: "shared", scope: "shared" }] });
+  assert.deepEqual((await list(users.a, { collection: "journal" })).map((r) => r.scope), ["shared"]);
+  await putRecords(users.a, { records: [{ collection: "journal", id: "j1", ciphertext: "device" }] });
+  assert.deepEqual((await list(users.a, { collection: "journal" })).map((r) => r.scope), ["device"]);
+  await deleteRecords(users.a, { collection: "journal" });
+});
+
 test("one account never sees or changes another's records", async () => {
   await putRecords(users.b, { records: [{ collection: "note", id: "n1", ciphertext: "b-secret" }] });
 
