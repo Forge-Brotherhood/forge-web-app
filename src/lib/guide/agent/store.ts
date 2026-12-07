@@ -1,5 +1,5 @@
 import type { Tier } from "./config";
-import type { SessionCounts } from "./session";
+import type { SessionCounts, StepKind } from "./session";
 
 /**
  * Everything the guide's runs keep in the database, behind one interface, so the cron and the steps
@@ -73,7 +73,8 @@ export interface GuideStore {
   loadRun(runId: string): Promise<RunInfo | null>;
   /** Queued becomes running. Returns the run's kind, or null when it is missing or already ended. */
   markRunning(runId: string): Promise<"full" | "light" | null>;
-  addCounts(runId: string, counts: SessionCounts): Promise<void>;
+  /** Adds a step's counts to the run's totals and keeps them under the step's name. */
+  addCounts(runId: string, counts: SessionCounts, step: StepKind): Promise<void>;
   /** Counts a free pass in the person's local month. */
   countPass(userId: string, monthKey: string): Promise<void>;
   createSends(userId: string, sends: { actionId: string; sendAt: Date; sealed: string }[]): Promise<void>;

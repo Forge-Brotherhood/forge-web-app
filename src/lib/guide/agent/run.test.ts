@@ -62,7 +62,7 @@ function harness(kind: "full" | "light", model: ModelCall, over: Partial<StepDep
   const deps: StepDeps = {
     store: {
       loadRun: async () => run,
-      addCounts: async (_id, c) => void counted.push(c),
+      addCounts: async (_id, c, step) => void counted.push({ ...c, step }),
       countPass: async (_u, month) => void passes.push(month),
       createSends: async (_u, s) => void sends.push(...s),
       endRun: async (_id, status, error) => void ended.push({ status, error }),
@@ -116,6 +116,19 @@ test("the actions step saves its actions with the folder in one call and schedul
   assert.equal(h.sends[0].sealed, "sealed(9:guide_push/user-1:55555555-5555-4555-8555-555555555550)");
   assert.equal(h.sends[0].sendAt.toISOString(), "2026-12-08T13:00:00.000Z");
   assert.ok(h.keys.push.every((b) => b === 0));
+});
+
+test("a step records its tokens, cached and reasoning tokens, rounds and cost under its own name", async () => {
+  const usage = { input_tokens: 10_000, input_tokens_details: { cached_tokens: 6_000 }, output_tokens: 1_000, output_tokens_details: { reasoning_tokens: 400 } };
+  const rounds = [[call("write_file", { path: "who.md", content: "x" })], [say("done")]];
+  let i = 0;
+  const h = harness("full", async () => ({ output: rounds[i++], usage }));
+  assert.equal(await runGuideStep("heartbeat", "run-1", h.deps), "ok");
+  const c = h.counted[0] as any;
+  assert.equal(c.step, "heartbeat");
+  assert.deepEqual([c.inputTokens, c.cachedTokens, c.outputTokens, c.reasoningTokens, c.rounds], [20_000, 12_000, 2_000, 800, 2]);
+  // CHAT_MODEL (gpt-5.5 unless set): 8,000 uncached at $5, 12,000 cached at $0.50, 2,000 out at $30 per million.
+  if (!process.env.CHAT_MODEL) assert.equal(Math.round(c.costCents * 100) / 100, 10.6);
 });
 
 test("a step that fails part way saves nothing, records a code only, and zeroes the keys", async () => {

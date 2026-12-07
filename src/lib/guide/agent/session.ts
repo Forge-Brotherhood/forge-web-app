@@ -1,11 +1,11 @@
 import { buildShowBlockTool, type GuideBlock, type GuideBlockKind, type ShowBlockResult } from "@/lib/guide/uiBlocks";
 import { localParts } from "@/lib/heartbeat/rules";
 import { buildAction, checkAction, sendActionArgs, sendActionTool, unseenUrl, urlsIn, type GuideAction } from "./action";
-import { MODEL_TIMEOUT_MS, REASONING_EFFORT, TIERS } from "./config";
+import { MODEL_TIMEOUT_MS, REASONING_EFFORT, TIERS, costCents } from "./config";
 import type { Entry } from "./entries";
 import { FILE_PATH, newFolder, writeFile, type Folder } from "./folder";
 import { runAgentLoop, withTimeout } from "./loop";
-import type { ModelCall } from "./model";
+import { addUsage, noUsage, type ModelCall, type Usage } from "./model";
 import { namesOf, refuseQuery, searchWeb } from "./search";
 
 /**
@@ -57,14 +57,15 @@ export type SessionInput = {
   newId: () => string;
 };
 
-export type SessionCounts = {
+export type SessionCounts = Usage & {
   entriesNew: number;
   filesWritten: number;
   searches: number;
   actionsSaved: number;
   actionsRefused: number;
-  inputTokens: number;
-  outputTokens: number;
+  rounds: number;
+  /** The step's model calls and searches, priced from config.USD_PER_MILLION. */
+  costCents: number;
 };
 
 export type SessionResult = { folder: Folder; actions: GuideAction[]; seen: string[] | null; counts: SessionCounts };
@@ -122,7 +123,7 @@ function inputFor(s: SessionInput, folder: Folder): string {
 
 export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   const folder = newFolder(Object.fromEntries(Object.entries(s.files).filter(([path]) => FILE_PATH.test(path))));
-  const counts: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, inputTokens: 0, outputTokens: 0 };
+  const counts: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, costCents: 0, ...noUsage() };
   counts.entriesNew = [...s.entries, ...s.around].filter((e) => !s.seen.has(e.id)).length;
 
   // Addresses the agent may give: from what it was given, and from what it finds in this step.
@@ -150,8 +151,7 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       if (refused) return refused;
       counts.searches++;
       const found = await withTimeout((signal) => searchWeb(s.callModel, s.model, String(args.query), String(args.looking_for ?? ""), s.first.split(",")[0], signal), MODEL_TIMEOUT_MS);
-      counts.inputTokens += found.inputTokens;
-      counts.outputTokens += found.outputTokens;
+      addUsage(counts, found.usage);
       for (const url of urlsIn(found.text)) sources.add(url);
       return found.text;
     }
@@ -193,9 +193,19 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
     return `There is no tool called ${name} here.`;
   };
 
-  const loop = await runAgentLoop({ callModel: s.callModel, model: s.model, effort: REASONING_EFFORT, instructions: s.instructions, input: inputFor(s, folder), tools, handle });
-  counts.inputTokens += loop.inputTokens;
-  counts.outputTokens += loop.outputTokens;
+  const loop = await runAgentLoop({
+    callModel: s.callModel,
+    model: s.model,
+    effort: REASONING_EFFORT,
+    instructions: s.instructions,
+    input: inputFor(s, folder),
+    tools,
+    handle,
+    cacheKey: `guide-${s.runId}-${s.kind}`,
+  });
+  addUsage(counts, loop.usage);
+  counts.rounds = loop.rounds;
+  counts.costCents = costCents(s.model, counts, counts.searches);
   counts.filesWritten = folder.written.size;
   counts.actionsSaved = actions.length;
   return {

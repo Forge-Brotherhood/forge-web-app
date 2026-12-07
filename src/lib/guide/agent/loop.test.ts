@@ -38,11 +38,36 @@ test("the loop runs tools until the model stops, replaying the whole exchange ea
   assert.equal(result.stopped, "done");
   assert.equal(result.note, "All done.");
   assert.equal(result.rounds, 2);
-  assert.deepEqual([result.inputTokens, result.outputTokens], [20, 10]);
+  assert.deepEqual([result.usage.inputTokens, result.usage.outputTokens], [20, 10]);
   assert.equal(requests[0].include[0], "reasoning.encrypted_content");
   // Round two carries the user's input, the model's call and the tool's answer.
   assert.deepEqual(requests[1].input.map((i: any) => i.type ?? i.role), ["user", "function_call", "function_call_output"]);
   assert.equal(requests[1].input[2].output, "ok");
+});
+
+test("every round starts with the same bytes as the one before, under one cache key", async () => {
+  const { model, requests } = scripted([[call("note", {})], [call("note", {}, "n2")], [say("Done.")]]);
+  await runAgentLoop({ callModel: model, model: "gpt-5.5", effort: "e", instructions: "fixed", input: "the first input", tools: [{ name: "t" }], handle: async () => "ok", cacheKey: "guide-run-1-actions" });
+  assert.equal(requests.length, 3);
+  for (let i = 1; i < requests.length; i++) {
+    const [before, now] = [requests[i - 1], requests[i]];
+    assert.equal(now.instructions, before.instructions);
+    assert.deepEqual(now.tools, before.tools);
+    assert.deepEqual(now.input.slice(0, before.input.length), before.input, "only appends");
+  }
+  assert.ok(requests.every((r) => r.prompt_cache_key === "guide-run-1-actions"));
+  assert.equal(requests[0].input[0].content, "the first input", "no breakpoint on a model that rejects them");
+});
+
+test("on a model that takes them, the first input ends a cache breakpoint; cached and reasoning tokens are counted", async () => {
+  const requests: any[] = [];
+  const model: ModelCall = async (body) => (
+    requests.push(body),
+    { output: [say("Done.")], usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 800 }, output_tokens: 50, output_tokens_details: { reasoning_tokens: 30 } } }
+  );
+  const result = await runAgentLoop({ callModel: model, model: "gpt-6.2-sol", effort: "e", instructions: "", input: "first", tools: [], handle: async () => "ok" });
+  assert.deepEqual(requests[0].input[0].content, [{ type: "input_text", text: "first", prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }]);
+  assert.deepEqual(result.usage, { inputTokens: 1000, cachedTokens: 800, outputTokens: 50, reasoningTokens: 30 });
 });
 
 test("the loop stops at the round cap", async () => {

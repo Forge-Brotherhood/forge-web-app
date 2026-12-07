@@ -159,7 +159,7 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     ];
     if (writes.length) await deps.saveShared(run.userId, keys.shared, writes);
     if (sends.length) await deps.store.createSends(run.userId, sends);
-    await deps.store.addCounts(runId, result.counts);
+    await deps.store.addCounts(runId, result.counts, kind);
     log({ status: "ok", records: records.length, skipped, ...result.counts, pushes: sends.length });
     return "ok";
   } catch (error) {
