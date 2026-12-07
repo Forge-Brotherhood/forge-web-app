@@ -7,7 +7,9 @@ import { getKVClient } from "@/lib/kv";
 import { MAX_FILE_CHARS, MAX_FILES } from "./config";
 import { newFolder, writeFile } from "./folder";
 import { runAgentLoop } from "./loop";
+import { GUIDE_SOUL } from "@/lib/guide/soul";
 import { GuideModelError, type ModelCall, type ModelResponse } from "./model";
+import { guidePrompt } from "./prompts";
 import { namesOf, refuseQuery } from "./search";
 import { runGuideSession, type SessionInput } from "./session";
 
@@ -220,4 +222,13 @@ test("the light pass has no search, adds at most two actions of its own, and may
   assert.match(outputs[2], /at most 2 actions of its own/);
   assert.match(outputs[3], /^Sent/);
   assert.deepEqual(result.actions.map((a) => a.thread), ["one", "two", "carols"]);
+});
+
+test("each step's instructions load after the soul, with no lab-only parts", () => {
+  for (const name of ["heartbeat", "actions", "light"] as const) {
+    const prompt = guidePrompt(name);
+    assert.ok(prompt.startsWith(GUIDE_SOUL.trim()));
+    assert.match(prompt, /THIS IS NOT A CONVERSATION/);
+    assert.doesNotMatch(prompt, /person building|\[passage:|\| first \| second \|/);
+  }
 });
