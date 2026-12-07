@@ -423,7 +423,7 @@ function renderOutputs() {
   $("outputs").innerHTML = `<p class="hint">${POINTS_HINT} Click a choice to answer as the person would.</p>` + sample.beats.map((beat, index) => {
     const wrote = beat.work.filter((item) => item.tool === "write_file").map((item) => item.detail);
     return `<details class="panel run" data-run="${esc(beat.file)}" ${shut.get(beat.file) ?? index < 2 ? "open" : ""}>
-    <summary><b>${STEPS[beat.kind]} · ${when(beat.time)}</b><small>${esc([beat.model, beat.effort, beat.kind === "heartbeat" ? `${beat.fresh} new entries` : `${beat.actions.length} actions`].join(" · "))}</small></summary>
+    <summary><b>${STEPS[beat.kind]} · ${when(beat.time)}</b><small>${esc([beat.model, beat.effort, beat.kind === "heartbeat" ? `${beat.fresh} new entries` : `${beat.actions.length} actions`, ...(beat.tokens ? [`${beat.tokens.inputTokens.toLocaleString()} in (${beat.tokens.cachedTokens.toLocaleString()} cached)`, `${beat.tokens.outputTokens.toLocaleString()} out (${beat.tokens.reasoningTokens.toLocaleString()} reasoning)`, `${(beat.tokens.costCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}`] : [])].join(" · "))}</small></summary>
     <div class="prose">${prose(beat.note || "It left no note.")}</div>
     ${beat.work.filter((item) => item.tool === "search_web").map((item) => `<details><summary>Searched: ${esc(item.detail)}</summary><pre>${linked(item.result || "")}</pre></details>`).join("")}
     ${wrote.length ? `<div class="note"><span class="label">Wrote</span>${esc([...new Set(wrote)].join(", "))}</div>` : ""}

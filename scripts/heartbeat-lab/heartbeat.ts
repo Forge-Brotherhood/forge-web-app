@@ -8,8 +8,10 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { costCents } from "@/lib/guide/agent/config";
 import { runAgentLoop } from "@/lib/guide/agent/loop";
-import { DEFAULT_EFFORT, DEFAULT_MODEL, callModel, postToModel, readSample, runsDir, samplesDir, strings, systemPrompt, type ModelOptions } from "./core";
+import { addUsage, usageOf, type Usage } from "@/lib/guide/agent/model";
+import { DEFAULT_EFFORT, DEFAULT_MODEL, postToModel, readSample, runsDir, samplesDir, strings, systemPrompt, textOf, type ModelOptions } from "./core";
 
 const PROMPT_FILES = { heartbeat: path.join(__dirname, "heartbeat.md"), actions: path.join(__dirname, "actions.md") };
 const MAX_SEARCHES = 3;
@@ -38,6 +40,8 @@ export type Beat = {
   actions: Action[];
   /** Its own account of what it did and why. */
   note: string;
+  /** Tokens of every model call in the step, searches included, and what they cost by the app's price table. Absent on older runs. */
+  tokens?: Usage & { costCents: number };
 };
 
 export const readPrompt = (step: Step): string => fs.readFileSync(PROMPT_FILES[step], "utf8").trim();
@@ -204,6 +208,7 @@ export async function runStep(step: Step, sample: string, options: ModelOptions 
   const work: Beat["work"] = [];
   const actions: Action[] = [];
   let searches = 0;
+  const searchUsage: Usage = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 };
   const handle = async (name: string, args: any): Promise<string> => {
     if (name === "write_file") {
       writeWorkspaceFile(sample, args.path, args.content);
@@ -211,10 +216,12 @@ export async function runStep(step: Step, sample: string, options: ModelOptions 
       return "Done.";
     }
     if (name === "search_web") {
-      const result =
-        ++searches > MAX_SEARCHES
-          ? "No more searches this time."
-          : await callModel({ model, effort: "low", instructions: SEARCH_INSTRUCTIONS, input: `Search for: ${args.query}\nLooking for: ${args.looking_for}\n${now.split(",")[0]}.`, tools: [{ type: "web_search" }] });
+      let result = "No more searches this time.";
+      if (++searches <= MAX_SEARCHES) {
+        const body = await postToModel({ model, reasoning: { effort: "low" }, instructions: SEARCH_INSTRUCTIONS, input: `Search for: ${args.query}\nLooking for: ${args.looking_for}\n${now.split(",")[0]}.`, tools: [{ type: "web_search" }] });
+        addUsage(searchUsage, usageOf(body));
+        result = textOf(body) ?? "Nothing found.";
+      }
       work.push({ tool: "search_web", detail: args.query, result });
       return result;
     }
@@ -223,14 +230,16 @@ export async function runStep(step: Step, sample: string, options: ModelOptions 
     else actions.push(args);
     return refused ?? "Sent.";
   };
-  const { note } = await runAgentLoop({ callModel: (body, signal) => postToModel(body, signal), model, effort, instructions: systemPrompt(prompt), input, tools: TOOLS[step], handle });
+  const file = `${new Date().toISOString().replace(/[:.]/g, "-")}.${step}.json`;
+  const { note, usage } = await runAgentLoop({ callModel: (body, signal) => postToModel(body, signal), model, effort, instructions: systemPrompt(prompt), input, tools: TOOLS[step], handle, cacheKey: `lab-${file}` });
+  addUsage(usage, searchUsage);
+  const tokens = { ...usage, costCents: costCents(model, usage, Math.min(searches, MAX_SEARCHES)) };
 
   if (step === "heartbeat") {
     fs.mkdirSync(workspaceDir(sample), { recursive: true });
     fs.writeFileSync(seenFile, JSON.stringify([...all.a, ...all.b]));
   }
-  const file = `${new Date().toISOString().replace(/[:.]/g, "-")}.${step}.json`;
-  const beat: Beat = { kind: step, file, time: new Date().toISOString(), model, effort, prompt, fresh: fresh.a.length + fresh.b.length, work, actions, note };
+  const beat: Beat = { kind: step, file, time: new Date().toISOString(), model, effort, prompt, fresh: fresh.a.length + fresh.b.length, work, actions, note, tokens };
   fs.mkdirSync(path.join(runsDir, sample), { recursive: true });
   fs.writeFileSync(path.join(runsDir, sample, file), `${JSON.stringify(beat, null, 2)}\n`);
   return beat;
