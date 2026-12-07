@@ -101,6 +101,10 @@ export async function runGuideStage(stage: "heartbeat" | "actions", c: GuideCase
     searches: TIERS.plus.searchesPerStep,
     callModel: withRecordedSearches(deps.callModel, c.searches, (query, answered) => searches.push({ stage, query, answered })),
     resolveBlock: deps.resolveBlock,
+    // A case is entry lines, with no goal records: no reading plan, so no daily work is asked for.
+    goals: [],
+    passagesRead: [],
+    resolveCard: (argumentsJson, _kind, blockId) => deps.resolveBlock(argumentsJson, blockId),
     newId: deps.newId ?? (() => crypto.randomUUID()),
   });
   return {
