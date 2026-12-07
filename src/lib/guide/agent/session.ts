@@ -1,11 +1,13 @@
 import { buildShowBlockTool, type GuideBlock, type GuideBlockKind, type ShowBlockResult } from "@/lib/guide/uiBlocks";
 import { localParts } from "@/lib/heartbeat/rules";
-import { buildAction, checkAction, sendActionArgs, sendActionTool, unseenUrl, urlsIn, type GuideAction } from "./action";
+import { ACTIVITY_SURFACES, buildAction, checkAction, sendActionArgs, sendActionTool, unseenUrl, urlsIn, type GuideAction } from "./action";
+import { buildActivity } from "./activity";
 import { MODEL_TIMEOUT_MS, REASONING_EFFORT, TIERS, costCents } from "./config";
 import type { Entry } from "./entries";
 import { FILE_PATH, newFolder, writeFile, type Folder } from "./folder";
 import { runAgentLoop, withTimeout } from "./loop";
 import { addUsage, noUsage, type ModelCall, type Usage } from "./model";
+import { comingReadings, comingUpSection, type PlanGoal } from "./schedule";
 import { namesOf, refuseQuery, searchWeb } from "./search";
 
 /**
@@ -54,6 +56,12 @@ export type SessionInput = {
   callModel: ModelCall;
   /** resolveShowBlockCall with what this person allows. */
   resolveBlock: (argumentsJson: string, blockId: string) => Promise<ShowBlockResult>;
+  /** Their active goals that are not device-only, with their reading plans. */
+  goals: PlanGoal[];
+  /** BOOK:CHAPTER of what they read lately. */
+  passagesRead: string[];
+  /** resolveShowBlockCall for an activity's card: that one kind, knowing their goals. */
+  resolveCard: (argumentsJson: string, kind: string, blockId: string, goals: PlanGoal[]) => Promise<ShowBlockResult>;
   newId: () => string;
 };
 
@@ -117,8 +125,9 @@ function inputFor(s: SessionInput, folder: Folder): string {
       .map((item: any, i) => `${i}. ${item?.thread ?? ""}: ${item?.card?.title ?? item?.idea ?? ""}. ${item?.card?.body ?? ""}${item?.push ? ` Notification: "${item.push.title}: ${item.push.body}".` : ""}${item?.plan?.until ? ` Until ${item.plan.until}.` : ""}`)
       .join("\n") || "Nothing this week."
   }`;
+  const coming = comingUpSection(s.goals, comingReadings(s.goals, s.planned, localParts(s.now, s.timezone).date));
   const files = `# YOUR FOLDER\n\n${folder.files.size ? [...folder.files].map(([name, content]) => `## ${name}\n\n${content.trim()}`).join("\n\n") : "It is empty."}`;
-  return [now, known, ...(s.kind !== "heartbeat" ? [planned] : []), ...(s.kind === "light" ? [town] : []), files].join("\n\n");
+  return [now, known, ...(s.kind !== "heartbeat" ? [planned] : []), ...(s.kind !== "light" ? [coming] : []), ...(s.kind === "light" ? [town] : []), files].join("\n\n");
 }
 
 export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
@@ -173,6 +182,21 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       if (s.kind === "light" && own && ownActions >= TIERS.free.ownActions) {
         return refusal(`Not sent. A pass adds at most ${TIERS.free.ownActions} actions of its own. Choose from the town's set, or let this one go.`);
       }
+      let activity;
+      if (ACTIVITY_SURFACES.has(parsed.data.surface)) {
+        const made = await buildActivity(parsed.data.activity, {
+          day: parsed.data.day,
+          time: parsed.data.time,
+          timezone: s.timezone,
+          message: parsed.data.opening.map((seg) => seg.text ?? "").join(" "),
+          goals: s.goals,
+          passagesRead: s.passagesRead,
+          resolveCard: s.resolveCard,
+        });
+        if ("refusal" in made) return refusal(made.refusal);
+        if ((parsed.data.surface === "reading") !== (made.activity.type === "reading")) return refusal('Not sent. A reading goes on surface "reading", and surface "reading" carries only a reading.');
+        activity = made.activity;
+      }
       const built = buildAction(parsed.data, {
         id: s.newId(),
         runId: s.runId,
@@ -180,6 +204,7 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
         blocks,
         knownIds: [...s.planned, ...actions].map((a) => a.id),
         townSet: s.townSet,
+        activity,
       });
       if ("refusal" in built) return refusal(built.refusal);
       // A town action carries the town's own addresses; only what the model wrote is checked.

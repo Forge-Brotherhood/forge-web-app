@@ -84,6 +84,7 @@ function harness(kind: "full" | "light", model: ModelCall, over: Partial<StepDep
     callModel: model,
     prompt: (name) => `instructions for ${name}`,
     resolveBlock: async () => ({ ok: false, reason: "no" }),
+    resolveCard: async () => ({ ok: false, reason: "no" }),
     log: (event) => logs.push(JSON.stringify(event)),
     now: () => NOW,
     newId: () => `55555555-5555-4555-8555-55555555555${n++}`,

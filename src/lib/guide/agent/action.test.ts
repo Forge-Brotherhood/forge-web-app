@@ -134,16 +134,16 @@ test("the opening is limited to 6,000 characters of text", () => {
   assert.ok("refusal" in refused && /6000 characters/.test(refused.refusal));
 });
 
-test("a thread action targets a goal or the general conversation; activity surfaces need a valid activity", () => {
+test("a thread action targets a goal or the general conversation; activity surfaces need the activity built for them", () => {
   const goal = buildAction(args({ surface: "thread", target_goal: "goal-1" }), base);
   assert.ok("action" in goal && JSON.stringify(goal.action.target) === '{"goalId":"goal-1"}');
   const general = buildAction(args({ surface: "thread" }), base);
   assert.ok("action" in general && JSON.stringify(general.action.target) === '{"general":true}');
   assert.ok("refusal" in buildAction(args({ surface: "reading" }), base));
-  assert.ok("refusal" in buildAction(args({ surface: "reading", activity: "{not json" }), base));
-  const activity = { id: "general:reflection:2026-12-08", type: "reflection", status: "planned", scheduledFor: "2026-12-08", expiresAt: "2026-12-09T05:00:00.000Z" };
-  const reading = buildAction(args({ surface: "reading", activity: JSON.stringify(activity) }), base);
+  const activity = { id: "g1:reading:2026-12-08", goalId: "g1", type: "reading" as const, status: "posted" as const, scheduledFor: "2026-12-08", expiresAt: "2026-12-09T05:00:00.000Z" };
+  const reading = buildAction(args({ surface: "reading", activity: "{}" }), { ...base, activity });
   assert.ok("action" in reading, JSON.stringify(reading));
+  assert.equal(reading.action.thread, "reading:g1", "a reading's thread is its goal's reading thread");
 });
 
 test("a pick from the town's set takes the town's content with the agent's day, time and own line first", () => {

@@ -1,4 +1,5 @@
-import { resolveShowBlockCall } from "@/lib/guide/uiBlocks";
+import { resolveShowBlockCall, type GuideBlockKind } from "@/lib/guide/uiBlocks";
+import type { GoalShape } from "@/lib/goals/goalTypes";
 import { listShared, saveShared, sealWith, unwrapGuideKeys } from "@/lib/guide/vault/sharedVault";
 import { aroundEntries, townSet } from "@/lib/guide/town";
 import { appNow } from "@/lib/devClock";
@@ -28,6 +29,15 @@ const deps: StepDeps = {
   callModel: postResponses,
   prompt: guidePrompt,
   resolveBlock: (userId, argumentsJson, blockId) => resolveShowBlockCall({ argumentsJson, allowedKinds: OPENING_BLOCK_KINDS, userId, blockId }),
+  resolveCard: (userId, argumentsJson, kind, blockId, goals) =>
+    resolveShowBlockCall({
+      argumentsJson,
+      allowedKinds: [kind as GuideBlockKind],
+      userId,
+      blockId,
+      goalIds: goals.map((g) => g.id),
+      goalShapes: Object.fromEntries(goals.map((g) => [g.id, g.shape])) as Record<string, GoalShape>,
+    }),
   log: (event) => console.info(JSON.stringify(event)),
   now: appNow,
 };

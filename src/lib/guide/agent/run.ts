@@ -8,6 +8,7 @@ import type { Entry } from "./entries";
 import { folderWrites } from "./folder";
 import { GuideModelError, type ModelCall } from "./model";
 import type { PromptName } from "./prompts";
+import { planGoals, type PlanGoal } from "./schedule";
 import { runGuideSession, type StepKind } from "./session";
 import type { GuideStore } from "./store";
 
@@ -54,6 +55,8 @@ export type StepDeps = {
   callModel: ModelCall;
   prompt: (name: PromptName) => string;
   resolveBlock: (userId: string, argumentsJson: string, blockId: string) => Promise<ShowBlockResult>;
+  /** resolveShowBlockCall for an activity's card: one kind, with the person's goals. */
+  resolveCard: (userId: string, argumentsJson: string, kind: string, blockId: string, goals: PlanGoal[]) => Promise<ShowBlockResult>;
   log: (event: Record<string, string | number | boolean>) => void;
   now: () => Date;
   newId?: () => string;
@@ -68,6 +71,11 @@ export function churchIdOf(records: SharedRecord[]): string | null {
   }
   return null;
 }
+
+/** BOOK:CHAPTER of each chapter read, from the reading entries' ids (reading:BOOK.CHAPTER.MMDD). */
+export const passagesReadOf = (entries: Entry[]): string[] => [
+  ...new Set(entries.flatMap((e) => (e.id.match(/^reading:([^.]+)\.(\d+)\./) ? [e.id.replace(/^reading:([^.]+)\.(\d+)\..*$/, "$1:$2")] : []))),
+];
 
 const errorCode = (error: unknown): string => (error instanceof GuideModelError ? error.code : error instanceof Error ? error.name : "unknown");
 
@@ -145,6 +153,9 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       searches: kind === "light" ? TIERS.free.searchesPerStep : TIERS.plus.searchesPerStep,
       callModel: deps.callModel,
       resolveBlock: (json, blockId) => deps.resolveBlock(run.userId, json, blockId),
+      goals: planGoals(records),
+      passagesRead: passagesReadOf(entries),
+      resolveCard: (json, kind, blockId, goals) => deps.resolveCard(run.userId, json, kind, blockId, goals),
       newId: deps.newId ?? randomUUID,
     });
 
