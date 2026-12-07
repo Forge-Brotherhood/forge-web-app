@@ -1,13 +1,17 @@
 // The guide's cron, plans and caps, and the phone's state and nudge requests, with an in-memory
-// store (heartbeat-agent-contract.md §7, §10). Invented data only.
+// store (heartbeat-agent-contract.md §7, §10). Invented data only. Importing the heartbeat's rules
+// opens the KV client, which is closed after the tests so the process exits.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { getKVClient } from "@/lib/kv";
 import type { PushPayload } from "@/lib/apns";
 import { runGuideCron, type CronDeps } from "./cron";
 import { isGuideAgentEnabled, modelFor } from "./config";
 import { nudge } from "./stateApi";
 import type { ClaimedPerson, DueSend, GuideStateRow, GuideStore } from "./store";
 import { capReached, nextDue, nudgeAt } from "./tiers";
+
+after(() => getKVClient().disconnect?.());
 
 const NOW = new Date("2026-12-07T15:00:00Z"); // 10:00 in New York
 const TZ = "America/New_York";
