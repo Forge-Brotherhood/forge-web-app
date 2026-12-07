@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
+import { start } from "workflow/api";
 import { z } from "zod";
 import { callGrader } from "@/lib/evals/grader";
+import { guideEvalItem } from "@/lib/evals/guide/workflow";
 import { runItem } from "@/lib/evals/runner";
 import { evalSuite } from "@/lib/evals/suites";
 import { isCronAuthorized } from "@/lib/heartbeat/cronAuth";
@@ -11,6 +13,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // One case once: its model call and the grader's. 60 is within every plan.
 export const maxDuration = 60;
+/** A case still marked running after this long is taken to have died, and may be started again. */
+const STALE_MS = 30 * 60_000;
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -21,6 +25,8 @@ const bodySchema = z.object({
 
 // POST /api/evals/runs/[id]/items
 // Runs one case of a run once, with the real model, and stores the result. Calls OpenAI, so it costs money.
+// A suite whose cases take minutes (the guide) starts a Workflow instead and answers 202 with the result
+// marked "running"; the run page polls until it is "done".
 export async function POST(request: NextRequest, { params }: RouteParams) {
   if (!isCronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -37,6 +43,18 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   }
   const suite = evalSuite(run.suiteId);
   if (!suite) return NextResponse.json({ error: "Unknown suite" }, { status: 400 });
+
+  if (suite.workflow) {
+    const key = { runId_caseId_repeat: { runId: id, caseId, repeat } };
+    const existing = await prisma.evalResult.findUnique({ where: key, select: { status: true, createdAt: true } });
+    if (existing?.status === "running" && Date.now() - existing.createdAt.getTime() < STALE_MS) {
+      return NextResponse.json({ error: "Already running" }, { status: 409 });
+    }
+    const fresh = { output: "", raw: Prisma.JsonNull, checks: [], items: Prisma.JsonNull, grade: Prisma.JsonNull, passed: false, error: null, durationMs: 0, status: "running", createdAt: new Date() };
+    const saved = await prisma.evalResult.upsert({ where: key, create: { runId: id, caseId, repeat, ...fresh }, update: fresh });
+    await start(guideEvalItem, [saved.id]);
+    return NextResponse.json({ result: saved }, { status: 202 });
+  }
 
   const result = await runItem(suite, caseId, repeat, callGrader);
   const data = {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { agreement, compareItems } from "@/lib/evals/agreement";
 import { compareRuns } from "@/lib/evals/compare";
 import { isCronAuthorized } from "@/lib/heartbeat/cronAuth";
 import { prisma } from "@/lib/prisma";
@@ -9,7 +10,9 @@ export const dynamic = "force-dynamic";
 type RouteParams = { params: Promise<{ id: string }> };
 
 // GET /api/evals/runs/[id]?compareTo=
-// One run and every result in it. With compareTo, another run of the same suite case by case.
+// One run and every result in it, with their ratings and how often the grader agrees with them, in this run
+// and across the suite. With compareTo, another run of the same suite case by case, and for suites graded
+// item by item, each rubric question's yes rate and each code check's failures before and after.
 export async function GET(request: NextRequest, { params }: RouteParams) {
   if (!isCronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -17,24 +20,35 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
   const { id } = await params;
   const run = await prisma.evalRun.findUnique({
     where: { id },
-    include: { results: { orderBy: [{ caseId: "asc" }, { repeat: "asc" }] } },
+    include: { results: { orderBy: [{ caseId: "asc" }, { repeat: "asc" }], include: { ratings: { orderBy: { createdAt: "asc" } } } } },
   });
   if (!run) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  const suiteRated = await prisma.evalResult.findMany({
+    where: { run: { suiteId: run.suiteId }, ratings: { some: { kind: "rating" } } },
+    select: { id: true, items: true, ratings: { select: { resultId: true, kind: true, itemKey: true, score: true } } },
+  });
+  const agreed = {
+    run: agreement(run.results, run.results.flatMap((r) => r.ratings)),
+    suite: agreement(suiteRated, suiteRated.flatMap((r) => r.ratings)),
+  };
 
   const compareTo = new URL(request.url).searchParams.get("compareTo");
   let comparison = null;
   if (compareTo) {
     const other = await prisma.evalRun.findUnique({
       where: { id: compareTo },
-      include: { results: { select: { caseId: true, passed: true } } },
+      include: { results: { select: { id: true, caseId: true, passed: true, checks: true, items: true, status: true } } },
     });
     if (!other || other.suiteId !== run.suiteId) {
       return NextResponse.json({ error: "No run of the same suite to compare with" }, { status: 400 });
     }
     // The earlier of the two is "before", whichever way round they were asked for.
-    const [before, after] = other.createdAt <= run.createdAt ? [other.results, run.results] : [run.results, other.results];
-    comparison = { runId: other.id, cases: compareRuns(before, after) };
+    // A case still running has no verdict yet.
+    const done = <T extends { status: string }>(results: T[]) => results.filter((r) => r.status !== "running");
+    const [before, after] = other.createdAt <= run.createdAt ? [done(other.results), done(run.results)] : [done(run.results), done(other.results)];
+    comparison = { runId: other.id, cases: compareRuns(before, after), ...compareItems(before, after) };
   }
 
-  return NextResponse.json({ run, comparison }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ run, comparison, agreement: agreed }, { headers: { "Cache-Control": "no-store" } });
 }
