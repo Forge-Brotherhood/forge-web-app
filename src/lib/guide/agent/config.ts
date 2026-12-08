@@ -19,6 +19,8 @@ export const MAX_OPENING_BLOCKS = 8;
 /** An action's day is at most this many days ahead. */
 export const PLAN_DAYS = 28;
 export const MAX_PUSHES_PER_DAY = 4;
+/** A conversation the agent rates this high, of 5, may reach the person at once and not on the day it gave: the highest of a run does. */
+export const SEND_NOW_FROM = 4;
 /** A push near one of the person's own send times may fall in quiet hours. */
 export const SEND_TIME_SLACK_MINUTES = 30;
 

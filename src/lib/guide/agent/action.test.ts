@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { getKVClient } from "@/lib/kv";
-import { buildAction, checkAction, guideActionSchema, type CheckContext, type GuideAction, type SendActionArgs } from "./action";
+import { buildAction, checkAction, guideActionSchema, soonest, type CheckContext, type GuideAction, type SendActionArgs } from "./action";
 
 // The seven checks of heartbeat-agent-contract.md §6, and building an action from what the model sends.
 // Invented data only. Importing the card code opens the KV client, which is closed after the tests so
@@ -101,6 +101,7 @@ const args = (over: Partial<SendActionArgs> = {}): SendActionArgs => ({
   surface: "conversation",
   target_goal: null,
   push: { title: "For your table tonight", body: "A reading and a prayer." },
+  matters: 3,
   card: null,
   opening: [
     { kind: "text", text: "Here is what I put together.", block: null },
@@ -163,4 +164,12 @@ test("a pick from the town's set takes the town's content with the agent's day, 
   assert.equal(built.action.push?.title, "Carols on the green");
   assert.deepEqual(built.action.opening.map((s) => (s.kind === "text" ? s.text : "")), ["Your boys would love this.", "The town is singing carols on Saturday."]);
   assert.ok("refusal" in buildAction(args({ town: 3 }), { ...base, townSet: [item] }));
+});
+
+test("the first moment a notification may go: a minute from now, or when quiet hours end", () => {
+  const quiet = { start: "21:30", end: "07:00" };
+  assert.deepEqual(soonest("2026-12-07", 10 * 60, quiet), { day: "2026-12-07", time: "10:01" });
+  assert.deepEqual(soonest("2026-12-07", 5 * 60 + 10, quiet), { day: "2026-12-07", time: "07:00" }, "before morning: today, when quiet hours end");
+  assert.deepEqual(soonest("2026-12-07", 22 * 60, quiet), { day: "2026-12-08", time: "07:00" }, "at night: tomorrow morning");
+  assert.deepEqual(soonest("2026-12-07", 23 * 60 + 59, { start: "00:00", end: "00:00" }), { day: "2026-12-08", time: "00:00" }, "no quiet hours, over midnight");
 });

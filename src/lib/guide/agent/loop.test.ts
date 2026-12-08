@@ -170,6 +170,7 @@ const sendArgs = (over: object = {}) => ({
   surface: "conversation",
   target_goal: null,
   push: { title: "For your table", body: "A reading for supper." },
+  matters: 3,
   card: null,
   opening: [{ kind: "text", text: "Here it is.", block: null }],
   choices: ["Thanks"],
@@ -185,6 +186,47 @@ test("a refused action goes back to the model as text, and the fixed one is kept
   assert.match(requests[2].input.at(-1).output, /^Sent\. Its id is 33333333/);
   assert.equal(result.actions.length, 1);
   assert.deepEqual([result.counts.actionsSaved, result.counts.actionsRefused], [1, 1]);
+});
+
+test("of the conversations rated 4 or higher, only the highest reaches them at once; the rest keep their day", async () => {
+  const later = { day: "2026-12-12", time: "18:00" };
+  const { model, requests } = scripted([
+    [call("send_action", sendArgs({ ...later, thread: "one", matters: 4 }), "c1")],
+    [call("send_action", sendArgs({ ...later, thread: "two", matters: 3 }), "c2")],
+    [call("send_action", sendArgs({ ...later, thread: "three", matters: 5, push: null }), "c3")],
+    [call("send_action", sendArgs({ ...later, thread: "four", matters: 5 }), "c4")],
+    [say("Done.")],
+  ]);
+  // 15:00 UTC is 10:00 in New York, outside quiet hours.
+  const result = await runGuideSession(session({ callModel: model }));
+  assert.match(requests[1].input.at(-1).output, /^Sent\. Its id is .* You rated it 4: if nothing in this run is rated higher, it reaches them at once/);
+  assert.match(requests[2].input.at(-1).output, /^Sent\. Its id is [0-9a-f-]+\.$/);
+  assert.match(requests[3].input.at(-1).output, /^Not sent\. You rated it 5.*with a notification/);
+  assert.deepEqual(
+    result.actions.map((a) => [a.thread, a.day, a.time, a.matters]),
+    [["one", "2026-12-12", "18:00", 4], ["two", "2026-12-12", "18:00", 3], ["four", "2026-12-07", "10:01", 5]]
+  );
+});
+
+test("at once waits for quiet hours to end; of equals the first goes, and one the checks refuse then gives way to the next", async () => {
+  const later = { day: "2026-12-12", time: "18:00" };
+  // 10:00 UTC is 05:00 in New York, in quiet hours.
+  const early = { now: new Date("2026-12-07T10:00:00Z") };
+  const tie = scripted([[call("send_action", sendArgs({ ...later, thread: "one", matters: 5 }), "c1")], [call("send_action", sendArgs({ ...later, thread: "two", matters: 5 }), "c2")], [say("Done.")]]);
+  const tied = await runGuideSession(session({ callModel: tie.model, ...early }));
+  assert.deepEqual(tied.actions.map((a) => [a.thread, a.day, a.time]), [["one", "2026-12-07", "07:00"], ["two", "2026-12-12", "18:00"]]);
+
+  // Something about "one" is already planned for today, so the lower-rated "two" is the one that goes.
+  const planned = [{ ...tied.actions[1], id: "44444444-4444-4444-8444-444444444444", thread: "one", day: "2026-12-07", time: "12:00", push: null }];
+  const clash = scripted([[call("send_action", sendArgs({ ...later, thread: "one", matters: 5 }), "c1")], [call("send_action", sendArgs({ ...later, thread: "two", matters: 4 }), "c2")], [say("Done.")]]);
+  const clashed = await runGuideSession(session({ callModel: clash.model, planned, ...early }));
+  assert.deepEqual(clashed.actions.map((a) => [a.thread, a.day, a.time]), [["one", "2026-12-12", "18:00"], ["two", "2026-12-07", "07:00"]]);
+
+  // A notification already waits for that moment: nothing more is sent at once.
+  const waiting = [{ ...tied.actions[0], id: "55555555-5555-4555-8555-555555555555", thread: "other" }];
+  const again = scripted([[call("send_action", sendArgs({ ...later, thread: "two", matters: 5 }), "c1")], [say("Done.")]]);
+  const held = await runGuideSession(session({ callModel: again.model, planned: waiting, ...early }));
+  assert.deepEqual([held.actions[0].day, held.actions[0].time], ["2026-12-12", "18:00"]);
 });
 
 test("a search that names the person is refused in code and never sent", async () => {

@@ -36,6 +36,8 @@ export const guideActionSchema = z.object({
   follows: z.object({ actionId: z.string().uuid(), answer: short }).nullable(),
   surface: z.enum(SURFACES),
   push: z.object({ title: z.string().trim().min(1).max(80), body: z.string().trim().min(1).max(200) }).nullable(),
+  /** How much the agent judged it worth interrupting the person for, 1 to 5. Absent on actions saved before it was asked for. */
+  matters: z.number().int().min(1).max(5).optional(),
   card: z
     .object({
       title: z.string().trim().min(1).max(120),
@@ -74,6 +76,7 @@ export const sendActionTool = (light: boolean) => {
     surface: { type: "string", enum: [...SURFACES] },
     target_goal: { ...strOrNull, description: 'For surface "thread": the goal id whose conversation it goes in, or null for the general conversation. Otherwise null.' },
     push: { ...nullableObject({ title: str, body: str }), description: "The notification, or null." },
+    matters: { type: "integer", enum: [1, 2, 3, 4, 5], description: "How much this is worth interrupting them for, 1 to 5. A conversation rated 4 or 5 needs a notification, and the highest rated of the run reaches them at once, whatever day you gave." },
     card: {
       ...nullableObject({
         title: str,
@@ -119,6 +122,7 @@ export const sendActionArgs = z.object({
   surface: z.enum(SURFACES),
   target_goal: z.string().nullable(),
   push: z.object({ title: z.string(), body: z.string() }).nullable(),
+  matters: z.number().int().min(1).max(5),
   card: z.object({ title: z.string(), body: z.string(), chips: z.array(z.object({ source: z.string(), text: z.string() })) }).nullable(),
   opening: z.array(z.object({ kind: z.enum(["text", "block"]), text: z.string().nullable(), block: z.string().nullable() })),
   choices: z.array(z.string()),
@@ -181,6 +185,7 @@ export function buildAction(
     follows,
     surface: args.surface,
     push: args.push,
+    matters: args.matters,
     card: args.card,
     opening,
     choices: args.choices,
@@ -206,6 +211,19 @@ export function buildAction(
   }
   const parsed = guideActionSchema.safeParse(candidate);
   return parsed.success ? { action: parsed.data } : { refusal: `Not sent. ${issues(parsed.error)}.` };
+}
+
+// MARK: At once
+
+const clockOf = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+
+/** The first moment a notification may go: a minute from now, or the end of quiet hours when that minute is in them. */
+export function soonest(today: string, nowMinutes: number, quiet: { start: string; end: string }): { day: string; time: string } {
+  let day = today;
+  let minute = nowMinutes + 1;
+  if (minute >= 1440) [day, minute] = [addDays(today, 1), 0];
+  if (!isQuietMinute(minute, quiet)) return { day, time: clockOf(minute) };
+  return { day: clockMinutes(quiet.end) > minute ? day : addDays(day, 1), time: quiet.end };
 }
 
 // MARK: The checks (contract §6)
