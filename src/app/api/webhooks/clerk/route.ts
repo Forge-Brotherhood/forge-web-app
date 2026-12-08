@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { Webhook } from "svix";
 import { clerkClient } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
-import { wipeVault } from "@/lib/vault/vaultStore";
+import { eraseAccount } from "@/lib/account/eraseAccount";
 import { BanState } from "@prisma/client";
 
 // Clerk webhook event types
@@ -115,13 +115,9 @@ export async function POST(req: Request) {
   }
 
   if (type === "user.deleted") {
-    await prisma.user.updateMany({
-      where: { clerkId: evt.data.id },
-      data: { banState: BanState.banned },
-    });
-    // A deleted account's private records go with it.
+    // A deleted account's records go with it, and its row keeps nothing personal.
     const deleted = await prisma.user.findUnique({ where: { clerkId: evt.data.id }, select: { id: true } });
-    if (deleted) await wipeVault(deleted.id);
+    if (deleted) await prisma.$transaction((tx) => eraseAccount(tx, deleted.id));
   }
 
   // Optional: merge guest data when a session is created
