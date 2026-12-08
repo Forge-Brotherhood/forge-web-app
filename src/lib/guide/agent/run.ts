@@ -166,6 +166,13 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       }
     }
 
+    // Nothing new since the last heartbeat: the folder stands, and the actions step decides for itself.
+    if (kind === "heartbeat" && fresh === 0) {
+      await deps.store.addCounts(runId, NO_COUNTS, kind);
+      log({ status: "nothing_new", records: records.length, skipped });
+      return "nothing_new";
+    }
+
     if (kind === "light") {
       if (fresh === 0) {
         await deps.store.endRun(runId, "skipped", null, now);

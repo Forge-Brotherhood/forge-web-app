@@ -176,6 +176,19 @@ test("a light pass with nothing new calls no model and uses no pass", async () =
   assert.deepEqual(h.ended, [{ status: "skipped", error: null }]);
 });
 
+test("a heartbeat with nothing new calls no model and leaves the run for the actions step", async () => {
+  let called = false;
+  const h = harness("full", async () => ((called = true), { output: [] }), {
+    renderEntries: () => ({ first: "Today is.", standing: [], entries: [{ id: "journal:old", line: "x" }] }),
+    aroundEntries: async () => [],
+  });
+  assert.equal(await runGuideStep("heartbeat", "run-1", h.deps), "nothing_new");
+  assert.equal(called, false);
+  assert.equal(h.saves.length, 0);
+  assert.equal((h.counted[0] as any).step, "heartbeat");
+  assert.deepEqual(h.ended, [], "the Workflow goes on to the actions step");
+});
+
 test("a light pass with something new counts a pass in the local month", async () => {
   const h = harness("light", scripted([[say("ok")]]));
   assert.equal(await runGuideStep("light", "run-1", h.deps), "ok");

@@ -16,7 +16,8 @@ export async function guideRun(runId: string) {
     if (kind === "light") status = await lightStep(runId);
     else {
       status = await heartbeatStep(runId);
-      if (status === "ok") status = await actionsStep(runId);
+      // A heartbeat with nothing new is skipped; an idea's day or a reading may still be due.
+      if (status === "ok" || status === "nothing_new") status = await actionsStep(runId);
     }
   } catch {
     status = "step_crashed";

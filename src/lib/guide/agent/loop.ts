@@ -11,7 +11,8 @@ import { GuideModelError, addUsage, noUsage, textOf, usageOf, type ModelCall, ty
  * Cache-friendly: the instructions, the tools and the first input are the same bytes in every round,
  * and each round only appends, so every request after the first starts with the one before it. The
  * requests carry a prompt cache key, and on a model that takes them, a cache breakpoint after the
- * first input.
+ * first input. On those models the instructions go first in the input, as a developer message: the
+ * `instructions` field is placed after the input there and billed in full every round.
  */
 
 export type ToolHandler = (name: string, args: any) => Promise<string>;
@@ -48,10 +49,9 @@ export async function runAgentLoop(args: {
   const startedAt = clock();
   const maxRounds = args.maxRounds ?? MAX_ROUNDS;
   const budgetMs = args.budgetMs ?? STEP_BUDGET_MS;
-  const first = takesCacheBreakpoints(args.model)
-    ? [{ type: "input_text", text: args.input, prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }]
-    : args.input;
-  const exchange: any[] = [{ role: "user", content: first }];
+  const cached = takesCacheBreakpoints(args.model);
+  const first = cached ? [{ type: "input_text", text: args.input, prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }] : args.input;
+  const exchange: any[] = [...(cached ? [{ role: "developer", content: args.instructions }] : []), { role: "user", content: first }];
   const result: LoopResult = { note: "", rounds: 0, usage: noUsage(), stopped: "round_cap" };
 
   while (result.rounds < maxRounds) {
@@ -67,7 +67,7 @@ export async function runAgentLoop(args: {
             model: args.model,
             reasoning: { effort: args.effort },
             include: ["reasoning.encrypted_content"],
-            instructions: args.instructions,
+            ...(cached ? {} : { instructions: args.instructions }),
             input: exchange,
             tools: args.tools,
             ...(args.cacheKey ? { prompt_cache_key: args.cacheKey } : {}),

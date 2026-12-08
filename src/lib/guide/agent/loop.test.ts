@@ -59,14 +59,17 @@ test("every round starts with the same bytes as the one before, under one cache 
   assert.equal(requests[0].input[0].content, "the first input", "no breakpoint on a model that rejects them");
 });
 
-test("on a model that takes them, the first input ends a cache breakpoint; cached and reasoning tokens are counted", async () => {
+test("on a model that takes them, the instructions lead the input and the first input ends a cache breakpoint; cached and reasoning tokens are counted", async () => {
   const requests: any[] = [];
   const model: ModelCall = async (body) => (
     requests.push(body),
     { output: [say("Done.")], usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 800 }, output_tokens: 50, output_tokens_details: { reasoning_tokens: 30 } } }
   );
-  const result = await runAgentLoop({ callModel: model, model: "gpt-6.2-sol", effort: "e", instructions: "", input: "first", tools: [], handle: async () => "ok" });
-  assert.deepEqual(requests[0].input[0].content, [{ type: "input_text", text: "first", prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }]);
+  const result = await runAgentLoop({ callModel: model, model: "gpt-6.2-sol", effort: "e", instructions: "be good", input: "first", tools: [], handle: async () => "ok" });
+  // The instructions lead the input, where they are cached, and are not sent as the `instructions` field.
+  assert.deepEqual(requests[0].input[0], { role: "developer", content: "be good" });
+  assert.equal("instructions" in requests[0], false);
+  assert.deepEqual(requests[0].input[1].content, [{ type: "input_text", text: "first", prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }]);
   assert.deepEqual(result.usage, { inputTokens: 1000, cachedTokens: 800, outputTokens: 50, reasoningTokens: 30 });
 });
 
