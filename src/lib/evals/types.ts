@@ -4,6 +4,8 @@
  * never a person's brief or content, so storing them and what the model said is fine.
  */
 
+import type { GuideItem } from "@/lib/evals/guide/rubric";
+
 export type EvalCheck = { name: string; pass: boolean; detail?: string };
 
 export type EvalCase = {
@@ -24,6 +26,10 @@ export type CaseRun = {
   checks: EvalCheck[];
   /** False when the model was not asked, so there is nothing of its own to grade. */
   gradable: boolean;
+  /** Ideas and actions graded one by one (the guide suite). Stored with the result. */
+  items?: GuideItem[];
+  /** Set when the suite graded its items itself; the whole-output grader is then not asked. */
+  grade?: Grade;
 };
 
 export type EvalSuite = {
@@ -44,6 +50,10 @@ export type EvalSuite = {
   /** What the grader is told about the input, beyond the case's summary and expectation. */
   graderContext: (caseId: string) => string;
   run: (caseId: string) => Promise<CaseRun>;
+  /** A case takes minutes: it runs as a Workflow, not inside the request (guide suite). */
+  workflow?: boolean;
+  /** The cost of one run of a case, when the estimate in cost.ts does not fit the suite. */
+  usd?: (caseId: string) => number;
 };
 
 export type Grade = { pass: boolean; reason: string };
@@ -57,6 +67,7 @@ export type EvalItemResult = {
   checks: EvalCheck[];
   /** Null when the case was not graded (no model call, or it failed before grading). */
   grade: Grade | null;
+  items?: GuideItem[];
   passed: boolean;
   error?: string;
   durationMs: number;

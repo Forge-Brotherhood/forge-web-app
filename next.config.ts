@@ -14,7 +14,10 @@ const nextConfig: NextConfig = {
     "/api/subscription/sync": ["./src/lib/subscription/certs/*"],
     "/api/webhooks/app-store": ["./src/lib/subscription/certs/*"],
     // Church knowledge renders pages in Chromium inside Workflow steps (church-knowledge-phase1-plan.md §3.1).
-    "/.well-known/workflow/v1/flow": ["./node_modules/@sparticuz/chromium/bin/**"],
+    // The guide agent's instructions are read at run time inside its Workflow steps.
+    "/.well-known/workflow/v1/flow": ["./node_modules/@sparticuz/chromium/bin/**", "./src/lib/guide/agent/prompts/*.md"],
+    // The guide eval suite's version is a hash of those instructions.
+    "/api/evals/**": ["./src/lib/guide/agent/prompts/*.md"],
   },
 
   // Chromium finds its binary by a path relative to its own package, so it is not bundled.

@@ -70,12 +70,12 @@ const OCCASION_CARD_KINDS: ReadonlySet<string> = new Set(["reading_card", "promp
  * the brief bears out, and anything that does not pass is simply not sent.
  */
 
-const MAX_MESSAGE_CHARS = 320;
+export const MAX_MESSAGE_CHARS = 320;
 const MAX_WORD_CHARS = 220;
-const MAX_SENTENCES = 3;
+export const MAX_SENTENCES = 3;
 /** A reading's message is a lead-in to the passage, so it may run longer than other posts. */
-const MAX_LEAD_IN_CHARS = 600;
-const MAX_LEAD_IN_SENTENCES = 6;
+export const MAX_LEAD_IN_CHARS = 600;
+export const MAX_LEAD_IN_SENTENCES = 6;
 const MAX_NOTIFY_CHARS = 100;
 
 export type Validated = Pick<BeatOutput, "goalChanges" | "activities" | "posts" | "workingNotes"> & {
@@ -86,8 +86,8 @@ export type Validated = Pick<BeatOutput, "goalChanges" | "activities" | "posts" 
   added: Array<{ goalId: string; day: string; time?: string; posted: boolean }>;
 };
 
-const sentenceCount = (text: string) => (text.match(/[.!?](?=\s|$)/g) ?? []).length;
-const numbersIn = (text: string) => text.match(/\d+/g) ?? [];
+export const sentenceCount = (text: string) => (text.match(/[.!?](?=\s|$)/g) ?? []).length;
+export const numbersIn = (text: string) => text.match(/\d+/g) ?? [];
 
 /** What a thread is already about, for the rule that the Guide continues and never opens a subject. */
 const threadCorpus = (state: GoalState): string => goalCorpus(state.goal);
@@ -99,7 +99,7 @@ const scores = (text: string, state: GoalState, type: ActivityType | undefined):
     : type === "milestone" && SCORING_LANGUAGE.test(text);
 
 /** The cards that name the activity they belong to, so the app can mark the right one. */
-const ACTIVITY_CARD_KINDS: ReadonlySet<string> = new Set(["reading_card", "prompt_card", "recap_card", "milestone_card", "note_recall"]);
+export const ACTIVITY_CARD_KINDS: ReadonlySet<string> = new Set(["reading_card", "prompt_card", "recap_card", "milestone_card", "note_recall"]);
 
 /**
  * The cadence rules of the Phase 6 types, read from what the rules worked out about the goal.

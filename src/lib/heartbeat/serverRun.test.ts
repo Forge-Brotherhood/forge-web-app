@@ -339,3 +339,26 @@ test("the run's own user id reaches the beat, so a memorize card uses that reade
   assert.equal(item.posts[0].card.kind, "passage_card");
   assert.equal(item.posts[0].card.translation, "KJV");
 });
+
+test("with the guide agent on, a person with a live guide grant is not claimed; others run as before", async () => {
+  const { store, kms, deps, modelCalls } = setup({ guideAgentOn: true });
+  await seedUser(store, kms, { userId: "guided", brief: brief(), now: NOW });
+  await seedUser(store, kms, { userId: "lapsed-guide", brief: brief(), now: NOW });
+  await seedUser(store, kms, { userId: "plain", brief: brief(), now: NOW });
+  store.guideGrants.set("guided", new Date(NOW.getTime() + DAY));
+  store.guideGrants.set("lapsed-guide", new Date(NOW.getTime() - 1));
+
+  const summary = await runHeartbeat(deps);
+  assert.deepEqual(summary.outcomes, { ok: 2 });
+  assert.equal(modelCalls.length, 2);
+  assert.deepEqual(kms.unwrapCalls.sort(), ["lapsed-guide", "plain"]);
+  assert.equal(store.states.get("guided")!.claimedUntil, null, "never leased");
+});
+
+test("with the guide agent off, a person with a guide grant runs as before", async () => {
+  const { store, kms, deps } = setup({ guideAgentOn: false });
+  await seedUser(store, kms, { userId: "guided", brief: brief(), now: NOW });
+  store.guideGrants.set("guided", new Date(NOW.getTime() + DAY));
+  const summary = await runHeartbeat(deps);
+  assert.deepEqual(summary.outcomes, { ok: 1 });
+});

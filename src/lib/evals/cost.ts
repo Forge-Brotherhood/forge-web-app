@@ -18,13 +18,14 @@ const GRADER_OUTPUT_TOKENS = 600;
 /** Room for the case's output and the grader's own instructions in the grader's input. */
 const GRADER_EXTRA_CHARS = 3000;
 
-const callUsd = (model: string, inputChars: number, outputTokens: number) => {
+export const callUsd = (model: string, inputChars: number, outputTokens: number) => {
   const price = USD_PER_MILLION[model] ?? USD_PER_MILLION[GRADER_MODEL];
   return ((inputChars / CHARS_PER_TOKEN) * price.input + outputTokens * price.output) / 1_000_000;
 };
 
 /** One run of one case: its own model call, then the grader. Nothing when it makes no model call. */
 export const caseUsd = (suite: EvalSuite, caseId: string): number => {
+  if (suite.usd) return suite.usd(caseId);
   const chars = suite.promptChars(caseId);
   if (!chars) return 0;
   const graderChars = suite.rubric.length + suite.graderContext(caseId).length + GRADER_EXTRA_CHARS;

@@ -86,7 +86,7 @@ export const prismaHeartbeatStore: HeartbeatStore = {
 
   // One statement: the rows are picked with SKIP LOCKED and leased in the same breath, so two
   // overlapping runs never get the same user. A lease that was never released (a crashed run) expires.
-  async claimDue(now, writtenAfter, limit, leaseUntil) {
+  async claimDue(now, writtenAfter, limit, leaseUntil, skipGuided = false) {
     return prisma.$queryRaw<Claimed[]>`
       WITH picked AS MATERIALIZED (
         SELECT s."userId" FROM "HeartbeatState" s
@@ -97,6 +97,7 @@ export const prismaHeartbeatStore: HeartbeatStore = {
           AND (s."claimedUntil" IS NULL OR s."claimedUntil" <= ${now})
           AND g."expiresAt" > ${now}
           AND b."deviceWrittenAt" > ${writtenAfter}
+          AND NOT (${skipGuided}::boolean AND EXISTS (SELECT 1 FROM "GuideGrant" gg WHERE gg."userId" = s."userId" AND gg."expiresAt" > ${now}))
         ORDER BY s."nextBeatAt" ASC
         LIMIT ${limit}
         FOR UPDATE OF s SKIP LOCKED

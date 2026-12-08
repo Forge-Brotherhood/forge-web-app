@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heartbeat lab</title>
+<style>
+  :root {
+    --ground: #F6F1E7; --surface: #FBF8F1; --sunk: #EFE8DA; --line: #DDD3C0;
+    --ink: #17130F; --soft: #51493F; --faint: #635A4F;
+    --gold: #FFC83D; --gold-ink: #8A5F00; --a: #006E92; --b: #B23F14; --red: #C21F3A;
+    --sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --serif: "Lora", Georgia, "Times New Roman", serif;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; grid-template-rows: auto auto auto 1fr; background: var(--ground); color: var(--ink); font: 14px/1.45 var(--sans); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button, select, input { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--faint); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--gold); border-color: var(--gold); font-weight: 600; }
+  button.small { height: 26px; padding: 0 10px; font-size: 12px; }
+  :focus-visible { outline: 2px solid var(--a); outline-offset: 1px; }
+  .label, .panel > header small, summary small, h3 { font: 11px/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
+  .grow { flex: 1; }
+  .empty, .hint { margin: 0 0 12px; color: var(--soft); }
+  .error { color: var(--red); }
+
+  body > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 20px; }
+  h1 { margin: 0 8px 0 0; font-size: 17px; font-weight: 600; }
+  body > header label { display: flex; align-items: center; gap: 6px; }
+  #model { width: 150px; }
+  #notice { padding: 0 20px; }
+  #notice p { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: #C21F3A14; color: var(--red); }
+
+  nav { display: flex; align-items: center; gap: 4px 10px; padding: 0 20px; border-bottom: 1px solid var(--line); color: var(--soft); }
+  nav [data-view] { height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--soft); }
+  nav [data-view][aria-selected="true"] { border-bottom-color: var(--gold); color: var(--ink); font-weight: 600; }
+
+  main { min-height: 0; }
+  .view { height: 100%; overflow: auto; padding: 16px 20px 60px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; align-items: start; }
+  .panel { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  .panel > header, .panel > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px; }
+  .panel > header b, .panel > summary b { font-size: 15px; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.55 var(--mono); color: var(--soft); }
+  textarea { display: block; width: 100%; height: calc(100vh - 260px); min-height: 240px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: 12px/1.55 var(--mono); resize: vertical; }
+  .actions { display: flex; gap: 8px; margin-top: 8px; }
+
+  .plain { margin: 0 0 8px; color: var(--soft); }
+  .entry { padding: 6px 8px; margin: 0 -8px; border-radius: 8px; }
+  .entry.focus { background: #FFC83D40; }
+  .entry a { color: inherit; word-break: break-all; }
+  .entry code { display: block; font: 11px/1.5 var(--mono); }
+  .entry code.a { color: var(--a); }
+  .entry code.b { color: var(--b); }
+
+  #folder { display: grid; grid-template-columns: 260px minmax(0, 900px); gap: 14px; align-items: start; }
+  .side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 20px; max-height: calc(100vh - 170px); overflow: auto; }
+  #folder > .empty { grid-column: 1 / -1; }
+  .files { display: flex; flex-direction: column; gap: 2px; }
+  .files .label { margin-bottom: 6px; }
+  .files [data-file] { border: 0; background: none; text-align: left; font: 13px/1 var(--mono); }
+  .files [data-file].on { background: var(--sunk); font-weight: 600; }
+  .files [data-reset] { align-self: flex-start; margin-top: 14px; }
+
+  .comments { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .comments .hint { margin: 0; font-size: 13px; }
+  .comment { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .comment blockquote { margin: 0 0 6px; padding-left: 8px; border-left: 3px solid var(--gold); color: var(--soft); font: italic 13px/1.5 var(--serif); }
+  .comment p { margin: 0; white-space: pre-line; }
+  .comment footer { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--faint); }
+  .comment .gone { display: none; color: var(--b); }
+  .comment.stale .gone { display: inline; }
+  #comment { height: 90px; min-height: 0; font: 13px/1.45 var(--sans); }
+  #quote { position: fixed; z-index: 2; box-shadow: 0 2px 8px #17130F33; }
+
+  .prose { font: 15px/1.6 var(--serif); }
+  .prose p { margin: 0 0 10px; white-space: pre-line; }
+  .cite { padding: 1px 5px; border-radius: 5px; font: 11px/1.4 var(--mono); white-space: nowrap; cursor: pointer; }
+  .cite.a { color: var(--a); background: #006E9214; }
+  .cite.b { color: var(--b); background: #B23F141C; }
+  .cite.unknown { color: var(--faint); border: 1px dashed var(--line); cursor: default; }
+
+  .scored { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 8px 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .points { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 4px; user-select: none; }
+  .points .label { width: 100%; }
+  .points button { width: 40px; height: 28px; padding: 0; }
+  .points button.on { background: var(--gold); border-color: var(--gold); font-weight: 600; }
+  .points input { width: 100%; height: 28px; padding: 0 8px; background: #fff; font-size: 12px; }
+
+  .run { max-width: 1120px; margin: 0 auto 14px; }
+  .run > summary { margin: 0; cursor: pointer; }
+  .run[open] > summary { margin-bottom: 10px; }
+  .run details { margin-top: 10px; }
+  .run details summary { cursor: pointer; color: var(--soft); }
+  .run details pre { margin-top: 8px; }
+  #outputs > .hint, #outputs > .empty { max-width: 1120px; margin: 0 auto 12px; }
+  h3 { margin: 16px 0 6px; font-weight: 400; }
+  .moves { margin: 0; padding: 0; list-style: none; }
+  .where { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 8px; font-weight: 600; }
+  .where em { padding: 0 7px; border: 1px solid; border-radius: 10px; font: 11px/1.6 var(--mono); color: var(--b); }
+  .mock { padding: 12px 14px; border-radius: 14px; background: #1B1713; color: #F6F1E7; }
+  .mock b { display: block; margin-bottom: 4px; }
+  .mock p { margin: 0; white-space: pre-line; }
+  .mock small { display: block; margin-bottom: 4px; font: 10px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; opacity: .6; }
+  .mock.push { border-radius: 20px; background: #3A342D; }
+  .mock.card { border: 1px solid #FFC83D80; }
+  .mock.card b { font: 600 16px/1.35 var(--serif); }
+  .mock.chat { border-radius: 14px 14px 14px 4px; background: var(--sunk); color: var(--ink); font: 15px/1.55 var(--serif); }
+  .mock.reading { border-left: 3px solid var(--gold); border-radius: 4px 12px 12px 4px; background: #fff; color: var(--ink); font: italic 15px/1.55 var(--serif); }
+  .mock.other { border: 1px dashed var(--faint); background: none; color: var(--ink); }
+  .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .choices button { height: auto; padding: 3px 10px; border: 1px solid; border-radius: 12px; background: none; font: 12px/1.5 var(--sans); }
+  .choices button:hover { background: #FFC83D40; }
+  .note { margin-top: 8px; font-size: 13px; color: var(--soft); }
+  .note .label { margin-right: 6px; }
+  .note p { display: inline; margin: 0; }
+  .note.needs { color: var(--b); }
+  .why .note:first-child { margin-top: 0; }
+  .mock + .mock, .mock + .why { margin-top: 8px; }
+  .opening { padding: 14px 16px; }
+  .opening p, .opening ul, .opening ol { margin: 0 0 10px; white-space: normal; }
+  .opening ul, .opening ol { padding-left: 22px; }
+  .opening h4 { margin: 14px 0 6px; font: 600 15px/1.4 var(--sans); }
+  .opening table { width: 100%; margin: 0 0 10px; border-collapse: collapse; font: 13px/1.45 var(--sans); }
+  .opening th, .opening td { padding: 6px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .opening th { background: #fff8; }
+  .inset { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: 14px/1.5 var(--sans); }
+  .inset small { opacity: 1; color: var(--gold-ink); }
+  .moves .day { margin-top: 14px; padding: 6px 0; border-top: 2px solid var(--ink); font-weight: 600; }
+  .moves .day small { margin-left: 10px; font: 11px/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
+  .where em.thread { color: var(--a); }
+
+  @media (max-width: 1100px) {
+    #folder { grid-template-columns: 230px minmax(0, 1fr); }
+    #folder .scored { grid-template-columns: minmax(0, 1fr); }
+    #folder .points input { width: 260px; }
+  }
+  @media (max-width: 900px) {
+    .scored { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    #folder { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; max-height: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Heartbeat lab</h1>
+  <label><span class="label">Sample</span> <select id="sample"></select></label>
+  <button id="new">New sample</button>
+  <span class="grow"></span>
+  <label><span class="label">Model</span> <input id="model" spellcheck="false"></label>
+  <label><span class="label">Effort</span> <select id="effort"></select></label>
+  <button id="beat" class="primary">Run heartbeat</button>
+  <button id="act" class="primary">Generate actions</button>
+</header>
+<nav id="tabs"></nav>
+<button id="quote" class="small primary" hidden>Comment</button>
+<div id="notice"></div>
+<main>
+  <section id="inputs" class="view"></section>
+  <section id="folder" class="view"></section>
+  <section id="outputs" class="view"></section>
+  <section id="instructions" class="view"></section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+async function api(method, path, body) {
+  const response = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+let lab;                 // samples, prompts, soul, model, effort, hasKey
+let name;                // the sample shown
+let sample;              // a, b, area, workspace, beats, points, comments
+let entries = [];        // the sample's entries, both sides
+let view = "inputs";     // the tab shown
+let file = "ideas.md";   // the file shown in the folder
+let running = null;      // { sample, step, started } while a step runs, or { sample, step, error }
+let gathering = null;    // { sample, started } while the community search runs
+let focus = null;        // the entry a citation led to
+let editing = null;      // what is being edited: "a", "b", "prompt:<step>" or "file:<path>"
+let draft = "";          // its text as typed so far
+let composing = null;    // the comment being written: { file, quote, context, text }
+const shut = new Map();  // runs opened or closed by hand
+const scorable = new Map(); // what can be given points, by key: its kind and what it says
+const VIEWS = { inputs: "1 · Inputs", folder: "2 · Folder", outputs: "3 · Outputs", instructions: "Instructions" };
+const STEPS = { heartbeat: "Heartbeat", actions: "Actions" };
+const FILES = {
+  "ideas.md": "The ways it could move them along",
+  "direction.md": "Where they are going, and where it is leading them",
+  "who.md": "Who it takes them to be",
+  "tries.md": "What was sent and how it landed",
+  "around.md": "What is around them",
+  "log.md": "Its notes from each heartbeat",
+};
+
+// ---------- entries, citations and the model's prose ----------
+
+function parseEntries(text, side) {
+  return (text || "").split("\n").filter((line) => line.trim()).map((line) => {
+    const match = line.match(/^\[([^\]]+)\]\s*(.*)$/);
+    return match ? { id: match[1], text: match[2], side } : { text: line, side };
+  });
+}
+
+// The model sometimes drops the source label ("[c701]" for "[conversation:c701]"), so a bare id that
+// matches exactly one entry counts as that entry.
+function resolve(token) {
+  const exact = entries.find((entry) => entry.id === token);
+  if (exact) return exact;
+  const loose = entries.filter((entry) => entry.id && entry.id.endsWith(`:${token}`));
+  return loose.length === 1 ? loose[0] : null;
+}
+
+const TOKEN = /\[([^\[\]\s]+)\]/g;
+// Text made safe, with its links clickable: "[words](address)" as the model writes them, and bare addresses.
+function linked(text) {
+  const named = [];
+  const anchor = (url, label) => `<a href="${url}" target="_blank" rel="noreferrer">${label}</a>`;
+  return esc(text)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (whole, label, url) => `\u0000${named.push(anchor(url, label)) - 1}\u0000`)
+    .replace(/https?:\/\/[^\s<]+[^\s<.,;:)\]]/g, (url) => anchor(url, url))
+    .replace(/\u0000(\d+)\u0000/g, (whole, at) => named[at]);
+}
+
+// An opening message as the person would read it: paragraphs, headings, lists, tables and the app's cards.
+function rich(text) {
+  const inline = (part) => linked(part).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  const lines = text.split("\n").map((line) => line.trim());
+  const blocks = [];
+  // Takes the run of lines that match, starting where we are.
+  const run = (from, test) => { let end = from; while (end < lines.length && test.test(lines[end])) end++; return lines.slice(from, end); };
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at];
+    const heading = line.match(/^#{1,6}\s+(.+)$/);
+    const inset = line.match(/^\[([a-z][a-z ]*):\s*(.+)\]$/i);
+    if (!line) continue;
+    if (heading) blocks.push(`<h4>${inline(heading[1])}</h4>`);
+    else if (inset) blocks.push(`<div class="inset"><small>${esc(inset[1])}</small>${inline(inset[2])}</div>`);
+    else if (line.startsWith("|")) {
+      const rows = run(at, /^\|/).filter((row) => !/^[\s|:-]+$/.test(row)).map((row) => row.replace(/^\||\|$/g, "").split("|"));
+      blocks.push(`<table>${rows.map((row, nth) => `<tr>${row.map((cell) => nth ? `<td>${inline(cell.trim())}</td>` : `<th>${inline(cell.trim())}</th>`).join("")}</tr>`).join("")}</table>`);
+      at += run(at, /^\|/).length - 1;
+    } else if (/^([-*]|\d+\.)\s+/.test(line)) {
+      const items = run(at, /^([-*]|\d+\.)\s+/);
+      const tag = /^\d/.test(line) ? "ol" : "ul";
+      blocks.push(`<${tag}>${items.map((item) => `<li>${inline(item.replace(/^([-*]|\d+\.)\s+/, ""))}</li>`).join("")}</${tag}>`);
+      at += items.length - 1;
+    } else blocks.push(`<p>${inline(line)}</p>`);
+  }
+  return blocks.join("");
+}
+
+// The model's prose, with the ids it cites marked, links made clickable and its few markdown marks drawn.
+function prose(text) {
+  return text.split(/\n{2,}/).map((paragraph) => `<p>${linked(paragraph).replace(TOKEN, (whole, token) => {
+    const entry = resolve(token);
+    if (entry) return `<span class="cite ${entry.side}" data-id="${esc(entry.id)}" title="${esc(entry.text)}">${token}</span>`;
+    return token.includes(":") ? `<span class="cite unknown" title="Not in the sample as it is now">${token}</span>` : whole;
+  }).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/^#{1,6} +(.+)$/gm, "<strong>$1</strong>")}</p>`).join("");
+}
+
+const busy = () => Boolean(running && !running.error) || Boolean(gathering);
+const editor = () => `<textarea id="editor" spellcheck="false">${esc(draft)}</textarea><div class="actions"><button class="primary" data-save>Save</button><button data-cancel>Cancel</button></div>`;
+const editButton = (key) => `<button class="small" data-edit="${esc(key)}" ${busy() || editing ? "disabled" : ""}>Edit</button>`;
+const card = (key, title, hint, body, extra = "") => `<article class="panel"><header><b>${title}</b><small>${hint}</small><span class="grow"></span>${editing === key ? "" : extra + (key ? editButton(key) : "")}</header>${editing === key ? editor() : body}</article>`;
+
+// Five buttons and a line for why. What is given is read by the actions step and by whoever tunes the instructions.
+function points(key, kind, text) {
+  scorable.set(key, { kind, text });
+  const given = sample.points[key] || {};
+  return `<div class="points" data-key="${esc(key)}"><span class="label">Points</span>${[1, 2, 3, 4, 5].map((n) => `<button data-points="${n}" class="${given.points === n ? "on" : ""}">${n}</button>`).join("")}<input data-why placeholder="Why (optional)" value="${esc(given.note || "")}"></div>`;
+}
+const POINTS_HINT = "Give points to what you want more of: 1 is not what you want, 5 is exactly it. A few words on why help most.";
+
+// ---------- the tabs ----------
+
+function renderTabs() {
+  const count = (kind) => sample.beats.filter((beat) => beat.kind === kind).length;
+  const status = running?.sample === name && running.error
+    ? `<span class="error">${STEPS[running.step]} failed: ${esc(running.error)}</span><button class="small" data-dismiss>Dismiss</button>`
+    : running?.sample === name ? `<span>${running.step === "heartbeat" ? "Working through a heartbeat…" : "Turning ideas into actions…"} <span data-started="${running.started}"></span></span>`
+    : gathering?.sample === name ? `<span>Searching their area… <span data-started="${gathering.started}"></span></span>`
+    : `<span>${count("heartbeat")} heartbeats · ${count("actions")} rounds of actions · ${Object.keys(sample.points).length} given points · ${sample.comments.length} comments</span>`;
+  $("tabs").innerHTML = Object.entries(VIEWS).map(([key, label]) => `<button data-view="${key}" aria-selected="${view === key}">${label}</button>`).join("") + `<span class="grow"></span>${status}`;
+  for (const key in VIEWS) $(key).hidden = view !== key;
+
+  const blocked = !lab.hasKey ? "There is no OPENAI_API_KEY" : editing ? "Save or cancel your edit first" : busy() ? "Something is running" : "";
+  $("beat").disabled = $("act").disabled = Boolean(blocked);
+  $("beat").title = $("act").title = blocked;
+  if (!blocked && !sample.workspace["ideas.md"]) {
+    $("act").disabled = true;
+    $("act").title = "Run a heartbeat first: actions are made from ideas.md";
+  }
+  tick();
+}
+
+// 1. What the guide is given.
+function renderInputs() {
+  const list = (side) => entries.filter((entry) => entry.side === side).map((entry) => entry.id
+    ? `<div class="entry" data-entry="${esc(entry.id)}"><code class="${side}">${esc(entry.id)}</code>${linked(entry.text)}</div>`
+    : `<p class="plain">${esc(entry.text)}</p>`).join("");
+  const gather = `<button class="small" data-gather ${lab.hasKey && !busy() && !editing ? "" : "disabled"} title="Search the web for what is going on in their area">Gather community</button>`;
+  $("inputs").innerHTML = `<div class="cols">
+    ${card("a", "About them", "Inputs A · the first line is the time now", list("a") || `<p class="empty">Nothing yet.</p>`)}
+    ${card("b", "Around them", "Inputs B · their church and their area", list("b") || `<p class="empty">Nothing is known of what is around them.</p>`, gather)}
+  </div>`;
+  for (const el of document.querySelectorAll(".entry")) el.classList.toggle("focus", el.dataset.entry === focus);
+}
+
+// An idea is an item of the numbered list. Its points are kept under its opportunity, or under its name in
+// an older file that gave ideas names. Anything else in ideas.md is drawn as it is.
+function ideaBlocks(text) {
+  const blocks = [];
+  let current = null;
+  for (const line of text.split("\n")) {
+    const idea = line.match(/^(?:\d+\.\s+|-\s+(?=\*\*))(.*)$/)?.[1];
+    const told = idea?.match(/\*\*Opportunity:?\*\*:?\s*(.+?)\s*(?=\*\*Idea|$)/i) ?? idea?.match(/^\*\*(.+?)\*\*/);
+    if (idea !== undefined) blocks.push((current = { name: (told ? told[1] : idea).replace(/\*\*/g, "").replace(/[.:]$/, "").slice(0, 120), text: line }));
+    else if (!line.trim()) current = null;
+    else if (line.startsWith("#")) { blocks.push({ text: line }); current = null; }
+    else if (current) current.text += `\n${line}`;
+    else blocks.push((current = { text: line }));
+  }
+  return blocks;
+}
+
+// 2. The folder the guide keeps on this person.
+function renderFolder() {
+  const files = Object.keys(sample.workspace).sort((a, b) => ((Object.keys(FILES).indexOf(a) + 1) || 99) - ((Object.keys(FILES).indexOf(b) + 1) || 99) || a.localeCompare(b));
+  if (!files.length) return ($("folder").innerHTML = `<p class="empty">The folder is empty. The first heartbeat starts it.</p>`);
+  if (!files.includes(file)) file = files[0];
+  const content = sample.workspace[file];
+  const body = `<div class="filebody">${file !== "ideas.md" ? `<div class="prose">${prose(content)}</div>` : `<p class="hint">${POINTS_HINT}</p>` + ideaBlocks(content).map((block) => block.name
+    ? `<div class="scored"><div class="prose">${prose(block.text)}</div>${points(`idea:${block.name}`, "idea", block.text)}</div>`
+    : `<div class="prose">${prose(block.text)}</div>`).join("")}</div>`;
+  const quoted = (quote) => quote ? `<blockquote>${esc(quote)}</blockquote>` : "";
+  const composer = composing?.file !== file ? "" : `<div class="comment">${quoted(composing.quote)}<textarea id="comment" placeholder="What is right about this, or what should change">${esc(composing.text)}</textarea><div class="actions"><button class="small primary" data-comment-save>Save</button><button class="small" data-comment-cancel>Cancel</button></div></div>`;
+  const comments = sample.comments.filter((item) => item.file === file).reverse().map((item) => `<div class="comment" data-quote="${esc(item.quote)}">${quoted(item.quote)}<p>${esc(item.comment)}</p><footer><span>${when(item.time)}</span><span class="gone">Not in the file as it is now</span><span class="grow"></span><button class="small" data-comment-remove="${item.id}">Remove</button></footer></div>`).join("");
+  $("folder").innerHTML = `<div class="side"><div class="files"><span class="label">The guide's folder on this person</span>
+    ${files.map((item) => `<button data-file="${esc(item)}" class="${item === file ? "on" : ""}" ${editing ? "disabled" : ""}>${esc(item)}</button>`).join("")}
+    <button class="small" data-reset ${busy() || editing ? "disabled" : ""}>Start over</button></div>
+    <aside class="comments"><span class="label">Your comments on ${esc(file)}</span>
+      <p class="hint">Select any words in the file to comment on them. Comments and points are read by the step that chooses actions. The heartbeat that writes these files never sees them.</p>
+      ${composer || `<button class="small" data-comment-file>Comment on the whole file</button>`}${comments}</aside></div>
+    ${card(`file:${file}`, esc(file), FILES[file] || "", body)}`;
+  // A comment whose words a later heartbeat rewrote says so.
+  const squash = (text) => text.replace(/\s+/g, "");
+  const shown = squash([...$("folder").querySelectorAll(".filebody .prose")].map((el) => el.textContent).join(""));
+  if (shown) for (const el of $("folder").querySelectorAll(".comment[data-quote]")) el.classList.toggle("stale", !shown.includes(squash(el.dataset.quote)));
+}
+
+const when = (time) => new Date(time).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const note = (label, text, kind = "") => text ? `<div class="note ${kind}"><span class="label">${label}</span>${prose(text)}</div>` : "";
+const LOOKS = ["push", "card", "chat", "reading"];
+
+// One action: on the left as the person would see it, on the right why it was sent and your points.
+// An action limited to what the app does today: its notification, its Home card and the opening message
+// of the conversation, with the matter it belongs to.
+function plannedAction(action, index, beat) {
+  const choices = action.choices ? `<div class="choices">${action.choices.split(" / ").map((choice) => `<button data-answer="${esc(choice)}" data-index="${index}" data-beat="${esc(beat)}" title="Answer as the person would">${esc(choice)}</button>`).join("")}</div>` : "";
+  const said = [action.day, action.when, action.surface, action.push && `Notification: ${action.push}`, action.title, action.body, action.opening, action.choices && `Choices: ${action.choices}`, action.idea && `Idea: ${action.idea}`].filter(Boolean).join(" | ");
+  return `<li class="scored">
+    <div>
+      <span class="label">${esc(action.when)}</span>
+      <div class="where"><span>${esc(action.surface)}</span><em class="thread">${esc(action.thread)}</em>${action.follows ? "<em>Follow-on</em>" : ""}${action.guess ? "<em>A try</em>" : ""}</div>
+      ${action.push ? `<div class="mock push"><small>Notification</small><p>${linked(action.push)}</p></div>` : ""}
+      ${action.title || action.body ? `<div class="mock card"><small>Home card</small>${action.title ? `<b>${esc(action.title)}</b>` : ""}<p>${linked(action.body)}</p></div>` : ""}
+      ${action.opening ? `<div class="mock chat opening">${rich(action.opening)}${choices}</div>` : choices}
+      <div class="why">${note("From the idea", action.idea)}${note("Follows", action.follows)}${note("Rests on the guess", action.guess)}${note("It would learn", action.learns)}${note("After", action.after)}${note("Why", action.why)}${note("Until", action.until)}</div>
+    </div>
+    ${points(`action:${beat}:${index}`, "action", said)}
+  </li>`;
+}
+
+// A round's actions in the order they would reach the person, with a line for each day saying how much lands on it.
+function actionList(beat) {
+  const order = beat.actions.map((action, at) => at).sort((a, b) => (beat.actions[a].day || "").localeCompare(beat.actions[b].day || "") || a - b);
+  let day = null;
+  return order.map((at) => {
+    const action = beat.actions[at];
+    if (!action.day || action.day === day) return actionItem(action, at, beat.file);
+    day = action.day;
+    const that = beat.actions.filter((other) => other.day === day);
+    const date = new Date(`${day}T12:00`);
+    const name = isNaN(date) ? esc(day) : date.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+    return `<li class="day">${name}<small>${that.length} ${that.length === 1 ? "thing" : "things"} · ${that.filter((other) => other.push).length} with a notification</small></li>` + actionItem(action, at, beat.file);
+  }).join("");
+}
+
+function actionItem(action, index, beat) {
+  if ("opening" in action) return plannedAction(action, index, beat);
+  const look = LOOKS.includes(action.look) ? action.look : "other";
+  const choices = action.choices ? `<div class="choices">${action.choices.split(" / ").map((choice) => `<button data-answer="${esc(choice)}" data-index="${index}" data-beat="${esc(beat)}" title="Answer as the person would">${esc(choice)}</button>`).join("")}</div>` : "";
+  const said = [action.when, action.surface, action.title, action.body, action.choices && `Choices: ${action.choices}`, action.idea && `Idea: ${action.idea}`].filter(Boolean).join(" | ");
+  return `<li class="scored">
+    <div>
+      <span class="label">${esc(action.when)}</span>
+      <div class="where"><span>${esc(action.surface)}</span>${action.guess ? "<em>A try</em>" : ""}${action.needs ? "<em>Not in the app yet</em>" : ""}</div>
+      <div class="mock ${look}">${look === "push" ? "<small>Forge · now</small>" : ""}${action.title ? `<b>${esc(action.title)}</b>` : ""}<p>${linked(action.body)}</p>${choices}</div>
+      <div class="why">${note("From the idea", action.idea)}${note("Rests on the guess", action.guess)}${note("It would learn", action.learns)}${note("After", action.after)}${note("Why", action.why)}${note("Until", action.until)}${note("The app would need", action.needs, "needs")}</div>
+    </div>
+    ${points(`action:${beat}:${index}`, "action", said)}
+  </li>`;
+}
+
+// 3. What each heartbeat and each round of actions did, newest first.
+function renderOutputs() {
+  if (!sample.beats.length) return ($("outputs").innerHTML = `<p class="empty">Nothing has run yet. Run a heartbeat, then generate actions.</p>`);
+  $("outputs").innerHTML = `<p class="hint">${POINTS_HINT} Click a choice to answer as the person would.</p>` + sample.beats.map((beat, index) => {
+    const wrote = beat.work.filter((item) => item.tool === "write_file").map((item) => item.detail);
+    return `<details class="panel run" data-run="${esc(beat.file)}" ${shut.get(beat.file) ?? index < 2 ? "open" : ""}>
+    <summary><b>${STEPS[beat.kind]} · ${when(beat.time)}</b><small>${esc([beat.model, beat.effort, beat.kind === "heartbeat" ? `${beat.fresh} new entries` : `${beat.actions.length} actions`, ...(beat.tokens ? [`${beat.tokens.inputTokens.toLocaleString()} in (${beat.tokens.cachedTokens.toLocaleString()} cached)`, `${beat.tokens.outputTokens.toLocaleString()} out (${beat.tokens.reasoningTokens.toLocaleString()} reasoning)`, `${(beat.tokens.costCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}`] : [])].join(" · "))}</small></summary>
+    <div class="prose">${prose(beat.note || "It left no note.")}</div>
+    ${beat.work.filter((item) => item.tool === "search_web").map((item) => `<details><summary>Searched: ${esc(item.detail)}</summary><pre>${linked(item.result || "")}</pre></details>`).join("")}
+    ${wrote.length ? `<div class="note"><span class="label">Wrote</span>${esc([...new Set(wrote)].join(", "))}</div>` : ""}
+    ${beat.work.filter((item) => item.tool === "held").map((item) => `<details><summary>Held back: ${esc(item.detail)}</summary><pre>${esc(item.result || "")}</pre></details>`).join("")}
+    ${beat.actions.length ? `<h3>Actions</h3><ol class="moves">${actionList(beat)}</ol>` : ""}
+    <details><summary>The instructions it was given</summary><pre>${esc(beat.prompt)}</pre></details>
+  </details>`;
+  }).join("");
+}
+
+function renderInstructions() {
+  $("instructions").innerHTML = `<div class="cols">
+    ${card("prompt:heartbeat", "Heartbeat", "What the guide is asked each heartbeat", `<pre>${esc(lab.prompts.heartbeat)}</pre>`)}
+    ${card("prompt:actions", "Actions", "How ideas become actions", `<pre>${esc(lab.prompts.actions)}</pre>`)}
+    ${card("", "Soul", "Shared with chat, read only", `<pre>${esc(lab.soul)}</pre>`)}
+  </div>`;
+}
+
+function render() {
+  scorable.clear();
+  renderInputs();
+  renderFolder();
+  renderOutputs();
+  renderInstructions();
+  renderTabs();
+}
+
+function tick() {
+  for (const el of document.querySelectorAll("[data-started]")) el.textContent = `${Math.round((Date.now() - el.dataset.started) / 1000)} s`;
+}
+setInterval(tick, 1000);
+
+// ---------- loading and actions ----------
+
+async function loadSample(next) {
+  name = next;
+  location.hash = name;
+  $("sample").value = name;
+  sample = await api("GET", `/api/sample?name=${name}`);
+  entries = [...parseEntries(sample.a, "a"), ...parseEntries(sample.b, "b")];
+  render();
+}
+
+async function loadLab() {
+  lab = await api("GET", "/api/lab");
+  $("sample").innerHTML = lab.samples.map((item) => `<option>${esc(item)}</option>`).join("");
+  $("notice").innerHTML = lab.hasKey ? "" : `<p>No OPENAI_API_KEY was found, so nothing can run. Start the lab with <code>--env-file=.env</code>. What is already there can still be read.</p>`;
+}
+
+async function start() {
+  await loadLab();
+  $("model").value = lab.model;
+  $("effort").innerHTML = [...new Set(["low", "medium", "high", lab.effort])].map((item) => `<option ${item === lab.effort ? "selected" : ""}>${esc(item)}</option>`).join("");
+  const wanted = location.hash.slice(1);
+  await loadSample(lab.samples.includes(wanted) ? wanted : lab.samples[0]);
+}
+
+// Runs a step, then shows what it made: the ideas after a heartbeat, the actions after a round of actions.
+function run(step) {
+  const target = name;
+  running = { sample: target, step, started: Date.now() };
+  api("POST", `/api/step?name=${target}`, { step, model: $("model").value.trim(), effort: $("effort").value })
+    .then(() => {
+      running = null;
+      if (name !== target) return;
+      view = step === "heartbeat" ? "folder" : "outputs";
+      if (step === "heartbeat") file = "ideas.md";
+    }, (error) => { running = { sample: target, step, error: error.message }; })
+    .finally(() => loadSample(name));
+  render();
+}
+
+// Asks which area to search (the sample's own place, or its church's, is offered), then gathers what is going on there.
+function gatherCommunity() {
+  const area = prompt("The area to search. Only this and the sample's date are sent to the search, nothing about the person.", sample.area);
+  if (!area?.trim()) return;
+  const target = name;
+  gathering = { sample: target, started: Date.now() };
+  api("POST", `/api/community?name=${target}`, { area, model: $("model").value.trim(), effort: $("effort").value })
+    .catch((error) => alert(error.message))
+    .finally(() => { gathering = null; return loadSample(name); });
+  render();
+}
+
+// Answers as the person would: the reply becomes an entry in Inputs A, which is new at the next heartbeat.
+function answer(line) {
+  const more = prompt("Add a few words if you like, or leave it empty.", "");
+  if (more === null) return;
+  const day = sample.a.match(/^Today is (\w+ \d+ \w+)/)?.[1] ?? "Today";
+  const entry = `[answer:${Math.random().toString(16).slice(2, 8)}] ${day}. ${line.replace(/\s+/g, " ")}${more.trim() ? ` They added: "${more.trim()}"` : ""}`;
+  return api("PUT", `/api/sample?name=${name}`, { a: `${sample.a}\n${entry}` }).then(() => loadSample(name));
+}
+
+function edit(key) {
+  editing = key;
+  draft = key === "a" || key === "b" ? sample[key] || "" : key.startsWith("prompt:") ? lab.prompts[key.slice(7)] : sample.workspace[key.slice(5)];
+  render();
+  $("editor").focus();
+}
+
+async function save() {
+  if (editing.startsWith("prompt:")) {
+    await api("PUT", "/api/prompt", { step: editing.slice(7), prompt: draft });
+    lab.prompts[editing.slice(7)] = draft.trim();
+  } else if (editing.startsWith("file:")) {
+    await api("PUT", `/api/workspace?name=${name}`, { path: editing.slice(5), content: draft });
+  } else {
+    await api("PUT", `/api/sample?name=${name}`, { [editing]: draft });
+  }
+  editing = null;
+  await loadSample(name);
+}
+
+// Keeps the points and the reason as they now stand in one row. Nothing else on the page changes.
+function savePoints(box) {
+  const key = box.dataset.key;
+  const on = box.querySelector("button.on");
+  const given = { ...scorable.get(key), points: on ? Number(on.dataset.points) : null, note: box.querySelector("input").value.trim() };
+  if (given.points === null && !given.note) delete sample.points[key];
+  else sample.points[key] = given;
+  renderTabs();
+  return api("PUT", `/api/points?name=${name}`, { key, ...given });
+}
+
+// ---------- comments on the folder's files ----------
+
+const inFile = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest(".filebody");
+
+// Offers "Comment" under words selected in a file.
+function offerComment() {
+  const selection = getSelection();
+  const button = $("quote");
+  button.hidden = selection.isCollapsed || !inFile(selection.anchorNode) || !inFile(selection.focusNode);
+  if (button.hidden) return;
+  const box = selection.getRangeAt(0).getBoundingClientRect();
+  button.style.left = `${Math.min(box.left, innerWidth - 110)}px`;
+  button.style.top = `${Math.min(box.bottom + 6, innerHeight - 36)}px`;
+}
+
+// Starts a comment on the selected words, keeping the paragraph they sit in so the comment can be read without the file.
+function compose(whole) {
+  const selection = getSelection();
+  const common = whole ? null : selection.getRangeAt(0).commonAncestorContainer;
+  const around = (common?.nodeType === 1 ? common : common?.parentElement)?.closest(".prose p");
+  composing = { file, quote: whole ? "" : selection.toString().replace(/\s+/g, " ").trim().slice(0, 1500), context: around ? around.textContent.slice(0, 1000) : "", text: "" };
+  selection.removeAllRanges();
+  $("quote").hidden = true;
+  renderFolder();
+  $("comment").focus();
+}
+
+const sendComment = (body) => api("PUT", `/api/comments?name=${name}`, body).then(() => loadSample(name));
+
+async function newSample() {
+  const wanted = prompt("A name for the sample's folder: lowercase letters, numbers and hyphens.\nStart it with my- to keep it out of git. Use that for anything real.", "my-");
+  if (!wanted) return;
+  if (lab.samples.includes(wanted)) return loadSample(wanted);
+  const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  await api("PUT", `/api/sample?name=${wanted}`, { a: `Today is ${today}, 8:00 in the morning, in (place). The person's first name is (name).\n\n[note:1] (date), (what happened)` });
+  await loadLab();
+  view = "inputs";
+  await loadSample(wanted);
+  edit("a");
+}
+
+document.addEventListener("click", (event) => {
+  // A run opened or closed by hand stays that way.
+  const run = event.target.closest(".run > summary")?.parentElement;
+  if (run) shut.set(run.dataset.run, !run.open);
+  const el = event.target.closest("[data-view], [data-edit], [data-save], [data-cancel], [data-gather], [data-answer], [data-points], [data-file], [data-reset], [data-dismiss], [data-comment-file], [data-comment-save], [data-comment-cancel], [data-comment-remove], #quote, .cite[data-id]");
+  if (!el) return;
+  const data = el.dataset;
+  let done;
+  if ("view" in data) { view = data.view; renderTabs(); }
+  else if ("edit" in data) edit(data.edit);
+  else if ("cancel" in data) { editing = null; render(); }
+  else if ("save" in data) done = save();
+  else if ("gather" in data) gatherCommunity();
+  else if ("answer" in data) {
+    const action = sample.beats.find((beat) => beat.file === data.beat).actions[data.index];
+    done = answer(`You sent (${action.surface}): "${[action.title, action.body || action.opening].filter(Boolean).join(" ").slice(0, 400)}" They chose "${data.answer}".`);
+  }
+  else if ("points" in data) {
+    const box = el.closest(".points");
+    for (const button of box.querySelectorAll("button")) button.classList.toggle("on", button === el && !el.classList.contains("on"));
+    done = savePoints(box);
+  }
+  else if ("file" in data) { file = data.file; renderFolder(); }
+  else if (el.id === "quote" || "commentFile" in data) compose("commentFile" in data);
+  else if ("commentCancel" in data) { composing = null; renderFolder(); }
+  else if ("commentSave" in data) {
+    const { text, ...rest } = composing;
+    done = sendComment({ ...rest, comment: text }).then(() => { composing = null; renderFolder(); });
+  }
+  else if ("commentRemove" in data) done = sendComment({ remove: data.commentRemove });
+  else if ("reset" in data) {
+    if (confirm("Empty the folder? The next heartbeat will be a first one. What was already done stays under Outputs.")) done = api("PUT", `/api/workspace?name=${name}`, { reset: true }).then(() => loadSample(name));
+  }
+  else if ("dismiss" in data) { running = null; render(); }
+  else {
+    // A cited id leads to its entry among the inputs.
+    focus = data.id;
+    view = "inputs";
+    render();
+    document.querySelector(".entry.focus")?.scrollIntoView({ block: "center" });
+  }
+  if (done) done.catch((error) => alert(error.message));
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.id === "editor") draft = event.target.value;
+  if (event.target.id === "comment") composing.text = event.target.value;
+});
+document.addEventListener("mouseup", () => setTimeout(offerComment));
+document.addEventListener("selectionchange", () => { if (getSelection().isCollapsed) $("quote").hidden = true; });
+document.addEventListener("scroll", () => { $("quote").hidden = true; }, true);
+$("quote").addEventListener("mousedown", (event) => event.preventDefault());
+document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-why]")) savePoints(event.target.closest(".points")).catch((error) => alert(error.message));
+});
+
+$("sample").addEventListener("change", (event) => { editing = null; composing = null; focus = null; loadSample(event.target.value).catch((error) => alert(error.message)); });
+$("new").addEventListener("click", () => newSample().catch((error) => alert(error.message)));
+$("beat").addEventListener("click", () => run("heartbeat"));
+$("act").addEventListener("click", () => run("actions"));
+start().catch((error) => { $("notice").innerHTML = `<p>${esc(error.message)}</p>`; });
+</script>
+</body>
+</html>

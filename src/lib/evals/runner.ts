@@ -14,8 +14,9 @@ export async function runItem(suite: EvalSuite, caseId: string, repeat: number, 
   const result: EvalItemResult = { caseId, repeat, output: "", checks: [], grade: null, passed: false, durationMs: 0 };
   try {
     const run = await suite.run(caseId);
-    Object.assign(result, { output: run.output, raw: run.raw, checks: run.checks });
-    if (run.gradable) {
+    Object.assign(result, { output: run.output, raw: run.raw, checks: run.checks, items: run.items });
+    if (run.grade) result.grade = run.grade;
+    else if (run.gradable) {
       result.grade = await grade(graderInput({ rubric: suite.rubric, evalCase, context: suite.graderContext(caseId), output: run.output }));
     }
     result.passed = run.checks.every((c) => c.pass) && (result.grade?.pass ?? true);

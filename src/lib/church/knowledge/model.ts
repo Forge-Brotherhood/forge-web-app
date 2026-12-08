@@ -25,8 +25,19 @@ export const costCents = (model: string, usage: Usage) => {
   return ((usage.input_tokens ?? 0) * price.input + (usage.output_tokens ?? 0) * price.output) / 10_000;
 };
 
-export type ModelCall = { model?: string; instructions: string; input: string; effort?: "low" | "medium"; maxOutput?: number };
-export type ModelResult = { json: any; usage: Usage };
+export type ModelCall = {
+  model?: string;
+  instructions: string;
+  input: string;
+  effort?: "low" | "medium";
+  maxOutput?: number;
+  /** Hosted tools, e.g. web_search for the town gather, with a cap on how many calls the model may make. */
+  tools?: object[];
+  maxToolCalls?: number;
+  /** A strict JSON schema for the answer in place of a free JSON object. */
+  schema?: object;
+};
+export type ModelResult = { json: any; usage: Usage; searches?: number };
 export type KnowledgeModel = (call: ModelCall) => Promise<ModelResult>;
 export type Embedder = (texts: string[]) => Promise<{ vectors: number[][]; usage: Usage }>;
 
@@ -75,7 +86,7 @@ async function post(path: string, body: unknown, timeoutMs: number): Promise<any
 }
 
 /** JSON out. A reply cut short, empty or not JSON is an error that keeps its usage. */
-export const callKnowledgeModel: KnowledgeModel = async ({ model = MODEL, instructions, input, effort = "low", maxOutput = 16_000 }) => {
+export const callKnowledgeModel: KnowledgeModel = async ({ model = MODEL, instructions, input, effort = "low", maxOutput = 16_000, tools, maxToolCalls, schema }) => {
   const res = await post(
     "responses",
     {
@@ -85,7 +96,8 @@ export const callKnowledgeModel: KnowledgeModel = async ({ model = MODEL, instru
       instructions,
       input: `${input}\n\nReturn the JSON object described in your instructions.`,
       max_output_tokens: maxOutput,
-      text: { format: { type: "json_object" } },
+      text: { format: schema ? { type: "json_schema", name: "answer", strict: true, schema } : { type: "json_object" } },
+      ...(tools ? { tools, ...(maxToolCalls ? { max_tool_calls: maxToolCalls } : {}) } : {}),
     },
     300_000
   );
@@ -93,8 +105,9 @@ export const callKnowledgeModel: KnowledgeModel = async ({ model = MODEL, instru
   if (res?.status === "incomplete") throw new ModelError(`OpenAI response incomplete: ${res?.incomplete_details?.reason ?? "unknown"}`, usage);
   const text = (res?.output ?? []).flatMap((i: any) => i?.content ?? []).filter((c: any) => c?.type === "output_text").map((c: any) => c.text).join("\n");
   if (!text) throw new ModelError("No content in OpenAI response", usage);
+  const searches = (res?.output ?? []).filter((i: any) => i?.type === "web_search_call").length;
   try {
-    return { json: JSON.parse(text), usage };
+    return { json: JSON.parse(text), usage, ...(searches ? { searches } : {}) };
   } catch {
     throw new ModelError("OpenAI response was not valid JSON", usage);
   }

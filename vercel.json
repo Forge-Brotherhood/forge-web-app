@@ -1,6 +1,7 @@
 {
   "crons": [
     { "path": "/api/cron/heartbeat", "schedule": "*/5 * * * *" },
+    { "path": "/api/cron/guide", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/connectors", "schedule": "0 * * * *" },
     { "path": "/api/cron/church-knowledge", "schedule": "30 * * * *" },
     { "path": "/api/cron/warm", "schedule": "*/3 * * * *" }

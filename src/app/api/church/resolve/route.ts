@@ -7,6 +7,7 @@ import { finishRun, openFirstRead } from "@/lib/church/knowledge/store";
 import { firstRead as knowledgeFirstRead } from "@/lib/church/knowledge/workflow";
 import { refreshChurch } from "@/lib/church/refresh";
 import { resolveBodySchema } from "@/lib/church/requests";
+import { setChurchTown } from "@/lib/guide/town/store";
 
 export const runtime = "nodejs";
 // The first read of a new church runs after the response, within this limit.
@@ -24,6 +25,8 @@ export async function POST(request: NextRequest) {
     const input = resolveBodySchema.parse(await request.json().catch(() => null));
     const { church, created, firstRead } = await resolveChurch(input);
     if (firstRead) after(() => refreshChurch(church, false));
+    // The town its address is in (heartbeat-agent-contract.md §12), for the town store.
+    if (!church.townId) after(() => setChurchTown(church.id).catch((e) => console.error(JSON.stringify({ tag: "api.church.resolve", event: "town-failed", error: e instanceof Error ? e.name : "unknown" }))));
     // The knowledge base's first read (church-knowledge-phase1-plan.md §5), once it is switched on.
     if (process.env.CHURCH_KNOWLEDGE_READS === "on") after(() => startKnowledgeRead(church.id));
     console.info(JSON.stringify({ tag: "api.church.resolve", event: "resolved", created, firstRead, latencyMs: Date.now() - startedAt }));

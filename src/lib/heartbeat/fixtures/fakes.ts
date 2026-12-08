@@ -48,6 +48,8 @@ type OutboxData = OutboxRow & { userId: string };
 export class MemoryStore implements HeartbeatStore {
   states = new Map<string, StateData>();
   grants = new Map<string, { wrappedKey: string; keyId: string; expiresAt: Date }>();
+  /** The guide agent's grants (GuideGrant): when each expires. */
+  guideGrants = new Map<string, Date>();
   briefs = new Map<string, BriefData>();
   outbox: OutboxData[] = [];
   runs: RunRecord[] = [];
@@ -111,9 +113,11 @@ export class MemoryStore implements HeartbeatStore {
     return before - this.outbox.length;
   }
 
-  async claimDue(now: Date, writtenAfter: Date, limit: number, leaseUntil: Date): Promise<Claimed[]> {
+  async claimDue(now: Date, writtenAfter: Date, limit: number, leaseUntil: Date, skipGuided = false): Promise<Claimed[]> {
     const picked = [...this.states.entries()]
       .filter(([userId, s]) => {
+        const guided = this.guideGrants.get(userId);
+        if (skipGuided && guided && guided > now) return false;
         const g = this.grants.get(userId);
         const b = this.briefs.get(userId);
         return (

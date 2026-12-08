@@ -4,6 +4,7 @@ import { prismaChurchKnowledgeStore } from "@/lib/church/chatKnowledge";
 import { prismaChurchChatStore } from "@/lib/church/churchStore";
 import { heartbeatModelAllowed } from "@/lib/heartbeat/dailyCap";
 import { appNow } from "@/lib/devClock";
+import { isGuideAgentEnabled } from "@/lib/guide/agent/config";
 import { isHeartbeatEnabled } from "@/lib/heartbeat/config";
 import { isCronAuthorized } from "@/lib/heartbeat/cronAuth";
 import { getBriefKeyVault } from "@/lib/heartbeat/kms";
@@ -45,6 +46,7 @@ export async function GET(request: NextRequest) {
       knowledgeStore: prismaChurchKnowledgeStore,
       now: appNow,
       enabled,
+      guideAgentOn: isGuideAgentEnabled(),
     });
     return NextResponse.json(summary, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
