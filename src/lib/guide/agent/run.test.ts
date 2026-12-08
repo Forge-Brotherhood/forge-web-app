@@ -42,6 +42,7 @@ const sendArgs = {
   surface: "conversation",
   target_goal: null,
   push: { title: "Something for this week", body: "I put a few thoughts together." },
+  matters: 3,
   card: null,
   opening: [{ kind: "text", text: `About ${SECRET}.`, block: null }],
   choices: ["Thanks"],

@@ -1,8 +1,8 @@
 import { buildShowBlockTool, type GuideBlock, type GuideBlockKind, type ShowBlockResult } from "@/lib/guide/uiBlocks";
 import { localParts } from "@/lib/heartbeat/rules";
-import { ACTIVITY_SURFACES, buildAction, checkAction, sendActionArgs, sendActionTool, unseenUrl, urlsIn, type GuideAction } from "./action";
+import { ACTIVITY_SURFACES, buildAction, checkAction, sendActionArgs, sendActionTool, soonest, unseenUrl, urlsIn, type GuideAction } from "./action";
 import { buildActivity } from "./activity";
-import { MODEL_TIMEOUT_MS, REASONING_EFFORT, TIERS, costCents } from "./config";
+import { MODEL_TIMEOUT_MS, REASONING_EFFORT, SEND_NOW_FROM, TIERS, costCents } from "./config";
 import type { Entry } from "./entries";
 import { FILE_PATH, newFolder, writeFile, type Folder } from "./folder";
 import { runAgentLoop, withTimeout } from "./loop";
@@ -179,6 +179,8 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   const sendClocks = s.sendTimes.map((t) => localParts(t, s.timezone).minutes);
   const blocks = new Map<string, GuideBlock>();
   const actions: GuideAction[] = [];
+  /** This run's actions the agent rated high enough to reach the person at once. */
+  const urgent: GuideAction[] = [];
   let ownActions = 0;
 
   const tools =
@@ -219,6 +221,11 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       if (s.kind === "light" && own && ownActions >= TIERS.free.ownActions) {
         return refusal(`Not sent. A pass adds at most ${TIERS.free.ownActions} actions of its own. Choose from the town's set, or let this one go.`);
       }
+      // What matters enough may reach them at once (below, when the step ends). A reading, a follow-on and a
+      // pick from the town's set always keep their day.
+      const { matters } = parsed.data;
+      const atOnce = own && matters >= SEND_NOW_FROM && !parsed.data.follows && (parsed.data.surface === "conversation" || parsed.data.surface === "thread");
+      if (atOnce && !parsed.data.push) return refusal(`Not sent. You rated it ${matters}, and what you rate ${SEND_NOW_FROM} or higher reaches them at once, with a notification. Give it one, in words safe on a lock screen that say nothing private, and send it again with the same rating.`);
       let activity;
       if (ACTIVITY_SURFACES.has(parsed.data.surface)) {
         const made = await buildActivity(parsed.data.activity, {
@@ -249,8 +256,9 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       const refused = checkAction(built.action, raw, { today: local.date, nowMinutes: local.minutes, quiet: s.quiet, sendClocks, planned: [...s.planned, ...actions], sources });
       if (refused) return refusal(refused);
       actions.push(built.action);
+      if (atOnce) urgent.push(built.action);
       if (own) ownActions++;
-      return `Sent. Its id is ${built.action.id}.`;
+      return atOnce ? `Sent. Its id is ${built.action.id}. You rated it ${matters}: if nothing in this run is rated higher, it reaches them at once and not on ${built.action.day}.` : `Sent. Its id is ${built.action.id}.`;
     }
     return `There is no tool called ${name} here.`;
   };
@@ -283,6 +291,15 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
     cacheKey: `guide-${s.runId}-${s.kind}`,
     onFinish,
   });
+  // One notification at once, at most: the highest rated (the first of equals) that passes the checks at
+  // that moment, which is the first outside quiet hours. None when a notification already waits for then.
+  const moment = soonest(local.date, local.minutes, s.quiet);
+  if (![...s.planned, ...actions].some((a) => a.push && a.day === moment.day && a.time === moment.time)) {
+    const first = [...urgent]
+      .sort((a, b) => (b.matters ?? 0) - (a.matters ?? 0))
+      .find((a) => !checkAction({ ...a, ...moment }, "", { today: local.date, nowMinutes: local.minutes, quiet: s.quiet, sendClocks, planned: [...s.planned, ...actions.filter((o) => o !== a)], sources }));
+    if (first) Object.assign(first, moment);
+  }
   if (s.kind === "actions") counts.leadInsMissing = missingLeadIns().length;
   addUsage(counts, loop.usage);
   counts.rounds = loop.rounds;

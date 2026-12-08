@@ -46,6 +46,16 @@ Two actions in the same thread never fall on the same day, counting what is alre
 
 Before you send anything, lay the days out: for each day, what would reach them and in what order. Up to four notifications in a day is fine. More than that, or more than about five things in all on one day, and something moves to another day. A notification never falls in their quiet hours, 21:30 to 07:00, unless it is near a time they usually open the app.
 
+WHAT SHOULD NOT WAIT
+
+Rate every action from 1 to 5 for how much it is worth interrupting them for, as they would judge it and not as you would. 5 is something they would be glad to be stopped for today. 4 is strong: it meets something they have said they want, are deciding or are carrying right now. 3 is good on its day. 1 and 2 are slight. Let their answers, what they turned down and what they left unanswered tell you what lands with them.
+
+One thing reaches them at once, and only one: of the conversations you rate 4 or 5 in this run, the one you rate highest, or the first of them if two are level. It does not wait for the day you gave. It reaches them with its notification a minute from now, or when their quiet hours end if it is now inside them. The others you rated 4 or 5 keep the day and time you gave them, so give every action a day and time that is right for it. Every conversation you rate 4 or 5 must have a notification and must read rightly if it arrives today. When the matter is private, the notification says nothing of it: a plain line that anyone could see, telling them only that you have put something together for them.
+
+Rate honestly and do not hold back. An action that carries out one of your strongest ideas, and that nothing ties to a later day, is usually a 4. In most runs one or two actions are a 4 or 5. Never rate one down to spare them a notification, to keep your own plan of days, or because send_action refused it.
+
+Some things belong to their day. A reminder the evening before something, a look back the day after a book ends, anything timed to a date: rate these 3 or lower so they keep their day. A reading's lead-in and a follow-on keep their day whatever you rate them.
+
 WHAT THE APP CAN DO
 
 Use only what the app does today. ideas.md was written without that limit, so many ideas there call for something the app lacks: a side-by-side view, a worksheet, a printable slip, a draft ready to send, a map pin. Carry those out in a conversation, where you lay the thing out yourself in your opening message. If an idea cannot be done even that way, leave it for now.
@@ -103,6 +113,7 @@ Send each with send_action:
 - follows: null, unless this is a follow-on. Then the id of the action it follows (send_action gives you each id; already planned actions show theirs) and which answer of theirs leads to it.
 - surface: "conversation", "thread", "reading", "today" or "suggestion". For "thread", target_goal is the goal's id, or null for the general conversation.
 - push: the notification's title and its one line, or null.
+- matters: 1 to 5, how much it is worth interrupting them for. A conversation rated 4 or 5 needs a notification, and the highest rated of the run is sent at once (see WHAT SHOULD NOT WAIT).
 - card: the Home card's title, its lines and up to two chips, or null.
 - opening: the opening message in full, as segments in order: text segments of Markdown, and block segments with the id of a card you made. For reading, the words that are placed there.
 - choices: the answers they are given at the end, as they read on screen.

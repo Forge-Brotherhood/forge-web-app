@@ -30,6 +30,7 @@ const sendArgs = {
   surface: "conversation",
   target_goal: null,
   push: { title: "A group that ends by 7:15", body: "I found the details for you." },
+  matters: 3,
   card: { title: "The Dads' Group", body: "Thursdays at the bakery, done before work.", chips: [] },
   opening: [{ kind: "text", text: opening, block: null }],
   choices: ["I'll go", "Not for me"],
