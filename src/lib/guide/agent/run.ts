@@ -211,7 +211,11 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     // Sealed before anything is saved, so nothing is saved if sealing fails.
     const sends = result.actions
       .filter((a) => a.push)
-      .map((a) => ({ actionId: a.id, sendAt: zonedInstant(a.day, a.time, run.timezone), sealed: deps.sealWith(keys!.push, "guide_push", run.userId, { actionId: a.id, title: a.push!.title, body: a.push!.body }) }));
+      .map((a) => {
+        // The notification sent at once also names what reached Home with it, so the phone's icon counts them.
+        const also = a.id === result.atOnce?.actionId && result.atOnce.also.length ? { also: result.atOnce.also } : {};
+        return { actionId: a.id, sendAt: zonedInstant(a.day, a.time, run.timezone), sealed: deps.sealWith(keys!.push, "guide_push", run.userId, { actionId: a.id, title: a.push!.title, body: a.push!.body, ...also }) };
+      });
     const writes = [
       ...folderWrites(result.folder, now),
       { collection: "guide_state", id: seenId(kind), value: { seen: result.seen, updatedAt: now.toISOString() } },

@@ -120,6 +120,19 @@ test("the actions step saves its actions with the folder in one call and schedul
   assert.ok(h.keys.push.every((b) => b === 0));
 });
 
+test("the notification sent at once names what reaches Home with it, and only that one is scheduled", async () => {
+  const sealedValues: any[] = [];
+  const card = { title: "Something for this week", body: "I put a few thoughts together.", chips: [] };
+  const rounds = [[call("send_action", { ...sendArgs, thread: "one", matters: 5, card }, "a")], [call("send_action", { ...sendArgs, thread: "two", matters: 4, card }, "b")], [say("done")]];
+  const h = harness("full", scripted(rounds), { sealWith: (_key, _collection, _id, value) => (sealedValues.push(value), "sealed") });
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "ok");
+  // The higher goes a minute from now with its notification; the other is on Home now, without one.
+  assert.deepEqual(h.sends.map((send) => [send.actionId.slice(-1), send.sendAt.toISOString()]), [["0", "2026-12-07T15:01:00.000Z"]]);
+  assert.deepEqual(sealedValues.map((v) => [v.actionId.slice(-1), v.also.map((id: string) => id.slice(-1))]), [["0", ["1"]]]);
+  const saved = h.saves[0].filter((w) => w.collection === "guide_action").map((w) => w.value as any);
+  assert.deepEqual(saved.map((a) => [a.thread, a.day, a.time, Boolean(a.push)]), [["one", "2026-12-07", "10:01", true], ["two", "2026-12-07", "10:00", false]]);
+});
+
 test("a step records its tokens, cached and reasoning tokens, rounds and cost under its own name", async () => {
   const usage = { input_tokens: 10_000, input_tokens_details: { cached_tokens: 6_000 }, output_tokens: 1_000, output_tokens_details: { reasoning_tokens: 400 } };
   const rounds = [[call("write_file", { path: "who.md", content: "x" })], [say("done")]];
