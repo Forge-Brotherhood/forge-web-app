@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
-import { getCurrentProviderType, getDefaultTranslation, getAvailableTranslations } from "@/lib/bible/providers";
+import { getDefaultBibleTranslation, isTranslationSupported } from "@/lib/bible/providers";
 
 // Valid enum values
 const VALID_FONT_TYPES = ["serifA", "serifB", "sansSerif", "serif"] as const;
@@ -24,10 +24,9 @@ const updateSettingsSchema = z.object({
   hiddenNoteGroups: z.array(z.string().uuid()).optional(),
 });
 
-// Get default settings with provider-aware default translation
+// Get default settings with the configured default translation
 function getDefaultSettings() {
-  const providerType = getCurrentProviderType();
-  const defaultTranslation = getDefaultTranslation(providerType);
+  const defaultTranslation = getDefaultBibleTranslation();
   return {
     fontSize: 19,
     fontType: "serifA",
@@ -67,10 +66,8 @@ export async function GET() {
       });
     }
 
-    // If user's saved translation is not available on current provider, use provider default
-    const providerType = getCurrentProviderType();
-    const availableTranslations = getAvailableTranslations(providerType);
-    const safeTranslation = availableTranslations.includes(settings.selectedTranslation as any)
+    // Keep a valid saved choice even if its provider is temporarily unavailable.
+    const safeTranslation = isTranslationSupported(settings.selectedTranslation)
       ? settings.selectedTranslation
       : defaultSettings.selectedTranslation;
 

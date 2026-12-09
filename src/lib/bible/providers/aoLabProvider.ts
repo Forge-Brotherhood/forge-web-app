@@ -17,9 +17,8 @@ import { type BibleProvider, BibleProviderError } from './types';
 import { tidyElements } from './tidyElements';
 import bsbWordsOfJesus from './bsbWordsOfJesus.json';
 import {
-  AO_LAB_TRANSLATION_IDS,
-  SUPPORTED_TRANSLATIONS,
-  type SupportedTranslation,
+  AO_LAB_AVAILABLE_TRANSLATIONS,
+  getProviderTranslationId,
 } from './translationMaps';
 
 const AO_LAB_BASE_URL = 'https://bible.helloao.org';
@@ -109,12 +108,11 @@ type AoLabChapterResponse = {
 
 function normalizeTranslation(translation: string): string {
   const normalized = translation.trim().toUpperCase();
-  return normalized || DEFAULT_TRANSLATION;
+  return normalized;
 }
 
 function toAoLabTranslationId(translation: string): string {
-  const normalized = normalizeTranslation(translation) as SupportedTranslation;
-  return AO_LAB_TRANSLATION_IDS[normalized] ?? AO_LAB_TRANSLATION_IDS[DEFAULT_TRANSLATION as SupportedTranslation];
+  return getProviderTranslationId('aolab', translation);
 }
 
 function normalizeWhitespace(text: string): string {
@@ -359,7 +357,7 @@ export function aoLabContentToCanonical(
 
 export class AoLabBibleProvider implements BibleProvider {
   readonly name = 'aolab';
-  readonly supportedTranslations = SUPPORTED_TRANSLATIONS;
+  readonly supportedTranslations = AO_LAB_AVAILABLE_TRANSLATIONS;
 
   private async fetch<T>(path: string): Promise<T> {
     const url = `${AO_LAB_BASE_URL}${path}`;

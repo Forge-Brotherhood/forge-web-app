@@ -4,7 +4,7 @@
  * Maps Forge translation codes to provider-specific IDs.
  */
 
-import type { BibleProviderType } from './types';
+import { BibleProviderError, type BibleProviderType } from './types';
 
 /**
  * Forge-supported translations.
@@ -19,24 +19,22 @@ export type SupportedTranslation = (typeof SUPPORTED_TRANSLATIONS)[number];
  * AO Lab translation IDs.
  * From: https://bible.helloao.org/api/available_translations.json
  *
- * Note: NLT is not available on AO Lab, falls back to BSB.
+ * NLT is not available on AO Lab.
  */
-export const AO_LAB_TRANSLATION_IDS: Record<SupportedTranslation, string> = {
+export const AO_LAB_TRANSLATION_IDS: Partial<Record<SupportedTranslation, string>> = {
   BSB: 'BSB',
   KJV: 'eng_kjv',
   WEB: 'ENGWEBP',
   ASV: 'eng_asv',
-  NLT: 'BSB', // NLT not available on AO Lab, fallback to BSB
 };
 
 /**
  * api.bible translation IDs.
  * Retrieved via: GET https://rest.api.bible/v1/bibles
  *
- * Note: BSB is not available on api.bible, falls back to NLT.
+ * BSB is not available on api.bible.
  */
-export const API_BIBLE_TRANSLATION_IDS: Record<SupportedTranslation, string> = {
-  BSB: 'd6e14a625393b4da-01', // BSB not available, fallback to NLT
+export const API_BIBLE_TRANSLATION_IDS: Partial<Record<SupportedTranslation, string>> = {
   KJV: 'de4e12af7f28f599-01', // King James (Authorised) Version
   WEB: '9879dbb7cfe39e4d-01', // World English Bible
   ASV: '06125adad2d5898a-01', // The Holy Bible, American Standard Version
@@ -52,15 +50,16 @@ export function getProviderTranslationId(
 ): string {
   const normalized = translation.trim().toUpperCase() as SupportedTranslation;
 
-  if (provider === 'aolab') {
-    return AO_LAB_TRANSLATION_IDS[normalized] ?? AO_LAB_TRANSLATION_IDS.BSB;
+  const ids = provider === 'aolab' ? AO_LAB_TRANSLATION_IDS : API_BIBLE_TRANSLATION_IDS;
+  const id = isTranslationSupported(normalized) ? ids[normalized] : undefined;
+  if (!id) {
+    throw new BibleProviderError(
+      `Translation ${normalized || '(empty)'} is not supported by ${provider}`,
+      400,
+      provider
+    );
   }
-
-  if (provider === 'apibible') {
-    return API_BIBLE_TRANSLATION_IDS[normalized] ?? API_BIBLE_TRANSLATION_IDS.BSB;
-  }
-
-  return normalized;
+  return id;
 }
 
 /**

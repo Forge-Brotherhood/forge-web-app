@@ -6,7 +6,6 @@
  */
 
 import {
-  DEFAULT_TRANSLATION,
   type BibleBook,
   type BibleChapter,
   type BibleChapterContent,
@@ -16,9 +15,8 @@ import {
 import { type BibleProvider, BibleProviderError } from './types';
 import { tidyElements } from './tidyElements';
 import {
-  API_BIBLE_TRANSLATION_IDS,
-  SUPPORTED_TRANSLATIONS,
-  type SupportedTranslation,
+  API_BIBLE_AVAILABLE_TRANSLATIONS,
+  getProviderTranslationId,
 } from './translationMaps';
 
 const API_BIBLE_BASE_URL = 'https://rest.api.bible/v1';
@@ -76,12 +74,11 @@ export type ApiBibleContentItem =
 
 function normalizeTranslation(translation: string): string {
   const normalized = translation.trim().toUpperCase();
-  return normalized || DEFAULT_TRANSLATION;
+  return normalized;
 }
 
 function toApiBibleId(translation: string): string {
-  const normalized = normalizeTranslation(translation) as SupportedTranslation;
-  return API_BIBLE_TRANSLATION_IDS[normalized] ?? API_BIBLE_TRANSLATION_IDS[DEFAULT_TRANSLATION as SupportedTranslation];
+  return getProviderTranslationId('apibible', translation);
 }
 
 function determineTestament(bookId: string): 'OT' | 'NT' {
@@ -220,14 +217,14 @@ export function apiBibleContentToCanonical(content: ApiBibleContentItem[]): Bibl
 
 export class ApiBibleProvider implements BibleProvider {
   readonly name = 'apibible';
-  readonly supportedTranslations = SUPPORTED_TRANSLATIONS;
+  readonly supportedTranslations = API_BIBLE_AVAILABLE_TRANSLATIONS;
 
   private getApiKey(): string {
-    const apiKey = process.env.API_BIBLE_KEY;
+    const apiKey = process.env.API_BIBLE_KEY?.trim();
     if (!apiKey) {
       throw new BibleProviderError(
         'API_BIBLE_KEY environment variable is required for api.bible provider',
-        500,
+        503,
         this.name
       );
     }
@@ -256,7 +253,7 @@ export class ApiBibleProvider implements BibleProvider {
     return (await response.json()) as T;
   }
 
-  async getBooks(translation: string = DEFAULT_TRANSLATION): Promise<BibleBook[]> {
+  async getBooks(translation: string = 'NLT'): Promise<BibleBook[]> {
     const bibleId = toApiBibleId(translation);
     const response = await this.fetch<ApiBibleBookResponse>(
       `/bibles/${encodeURIComponent(bibleId)}/books`
@@ -274,7 +271,7 @@ export class ApiBibleProvider implements BibleProvider {
 
   async getChapters(
     bookId: string,
-    translation: string = DEFAULT_TRANSLATION
+    translation: string = 'NLT'
   ): Promise<BibleChapter[]> {
     const bibleId = toApiBibleId(translation);
     const normalizedBookId = bookId.toUpperCase();
@@ -296,7 +293,7 @@ export class ApiBibleProvider implements BibleProvider {
 
   async getChapterContent(
     chapterId: string,
-    translation: string = DEFAULT_TRANSLATION
+    translation: string = 'NLT'
   ): Promise<BibleChapterContent> {
     const normalizedTranslation = normalizeTranslation(translation);
     const bibleId = toApiBibleId(normalizedTranslation);

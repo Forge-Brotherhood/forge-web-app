@@ -1,24 +1,20 @@
 import { NextResponse } from "next/server";
 import { BIBLE_TRANSLATIONS } from "@/core/models/bibleModels";
 import {
-  getBibleProvider,
-  getCurrentProviderType,
-  getAvailableTranslations,
-  getDefaultTranslation,
+  getEnabledTranslations,
+  getDefaultBibleTranslation,
 } from "@/lib/bible/providers";
 
 /**
  * GET /api/bible/translations
  *
- * Returns available Bible translations for the current provider.
+ * Returns available Bible translations across configured providers.
  * Public endpoint - same for all users.
  */
 export async function GET() {
   try {
-    const providerType = getCurrentProviderType();
-    const provider = getBibleProvider();
-    const availableCodes = getAvailableTranslations(providerType);
-    const defaultTranslation = getDefaultTranslation(providerType);
+    const availableCodes = getEnabledTranslations();
+    const defaultTranslation = getDefaultBibleTranslation();
 
     const translations = availableCodes.map((code) => ({
       code,
@@ -28,7 +24,7 @@ export async function GET() {
     return NextResponse.json(
       {
         translations,
-        provider: provider.name,
+        provider: availableCodes.includes('NLT') ? 'mixed' : 'aolab',
         defaultTranslation,
       },
       {

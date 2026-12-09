@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuth } from "@/lib/auth";
-import { getAvailableTranslations, getCurrentProviderType } from "@/lib/bible/providers";
+import { getEnabledTranslations } from "@/lib/bible/providers";
 import { buildRoute, isJourney, isRouteSlug, routeSource, withVerseText } from "@/lib/guide/routes";
 import { passageSource } from "@/lib/guide/uiBlocks";
 
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     const requested = request.nextUrl.searchParams.get("translation")?.trim().toUpperCase();
     const translation =
-      requested && getAvailableTranslations(getCurrentProviderType()).includes(requested)
+      requested && getEnabledTranslations().includes(requested)
         ? requested
         : await passageSource.readerTranslation(authResult.userId);
 

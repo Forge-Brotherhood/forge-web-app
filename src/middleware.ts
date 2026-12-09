@@ -10,6 +10,7 @@ const isPublicRoute = createRouteMatcher([
   '/.well-known/(.*)',  // Apple App Site Association and other well-known files
   // Public Bible content routes (cacheable by Vercel edge)
   '/api/bible/books',
+  '/api/bible/translations',
   '/api/bible/chapters',
   '/api/bible/chapter/(.*)',
   // A church website's icon, for the sources under Lumen's answers (public, cacheable)

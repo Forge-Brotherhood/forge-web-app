@@ -4,7 +4,7 @@ import { bibleService, getBookDisplayNameFromCode } from "@/lib/bible";
 import type { BibleContentElement, BibleInline } from "@/core/models/bibleModels";
 import type { ResponsesTool } from "@/lib/openai/responsesClient";
 import { buildMapBlockFromModel, buildRouteMapBlock, describePassagePlaces, describeRoutes, type MapCardBlock, type PassagePlaces } from "@/lib/guide/places";
-import { getAvailableTranslations, getCurrentProviderType, getDefaultTranslation } from "@/lib/bible/providers";
+import { getEnabledTranslations, getDefaultBibleTranslation, isTranslationSupported } from "@/lib/bible/providers";
 import {
   GOAL_CATEGORIES,
   GOAL_SHAPES,
@@ -1085,19 +1085,18 @@ export const toRefLink = (refKey: string | undefined): RefLink | undefined => {
   };
 };
 
-/** Translations the current provider really serves. Others fall back silently to a different text. */
+/** Translations available across the configured providers. */
 const availableCompareTranslations = (): string[] =>
-  getAvailableTranslations(getCurrentProviderType()).filter((t) => TRANSLATION_INFO[t]);
+  getEnabledTranslations().filter((t) => TRANSLATION_INFO[t]);
 
-/** The reader's translation, or the provider's default when the provider can't serve it. */
+/** Preserve the reader's translation; provider failures must not substitute another text. */
 const readerTranslation = async (userId: string): Promise<string> => {
   const settings = await prisma.readerSettings.findUnique({
     where: { userId },
     select: { selectedTranslation: true },
   });
   const chosen = settings?.selectedTranslation?.trim().toUpperCase() ?? "";
-  const provider = getCurrentProviderType();
-  return getAvailableTranslations(provider).includes(chosen) ? chosen : getDefaultTranslation(provider);
+  return isTranslationSupported(chosen) ? chosen : getDefaultBibleTranslation();
 };
 
 const loadVerses = async (

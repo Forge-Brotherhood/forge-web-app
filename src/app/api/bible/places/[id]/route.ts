@@ -3,7 +3,7 @@ import { getAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getBookDisplayNameFromCode } from "@/lib/bible/bookCodes";
 import { LOW_CONFIDENCE } from "@/lib/guide/places";
-import { getAvailableTranslations, getCurrentProviderType } from "@/lib/bible/providers";
+import { getEnabledTranslations } from "@/lib/bible/providers";
 import { placeChapterVerses, placeKeyVerses } from "@/lib/guide/placeSummary";
 import { passageSource } from "@/lib/guide/uiBlocks";
 
@@ -43,7 +43,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const requested = search.get("translation")?.trim().toUpperCase();
     await (async () => {
       const translation =
-        requested && getAvailableTranslations(getCurrentProviderType()).includes(requested)
+        requested && getEnabledTranslations().includes(requested)
           ? requested
           : await passageSource.readerTranslation(authResult.userId);
       const load = (range: { bookId: string; chapter: number; verseStart: number; verseEnd: number }) => passageSource.loadVerses(range, translation);

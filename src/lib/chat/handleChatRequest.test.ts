@@ -9,7 +9,7 @@ import { TOOL_ENABLED_GUIDE_SYSTEM_PROMPT } from "./toolEnabledSystemPrompt";
 
 process.env.OPENAI_API_KEY = "test-key";
 
-type Body = { input: Array<Record<string, any>>; tools: Array<{ name: string }>; store: unknown; conversation: unknown };
+type Body = { input: Array<Record<string, any>>; tools: Array<{ name: string }>; store: unknown; conversation: unknown; instructions?: unknown };
 
 /** Answers each model request with the next scripted output, and records what was sent. */
 const mockModel = (rounds: Array<{ text?: string; output: unknown[] }>) => {
@@ -757,7 +757,7 @@ test("a plan of passages or of whole books by the week is shown to the model, an
   const goal = goalContext.goals[0];
   const bodies = mockModel([{ output: [message("Hello")] }, { output: [message("Hello")] }]);
   const prayers = { passages: ["MAT:6:9-13", "JHN:17"], perPeriod: 1 };
-  const letters = { books: ["PHP", "COL"], unit: "book", period: "week", perPeriod: 1, order: "any" };
+  const letters = { books: ["PHP", "COL"], unit: "book" as const, period: "week" as const, perPeriod: 1, order: "any" as const };
   await chat({ message: "Hi", context: { ...goalContext, goals: [{ ...goal, reading: prayers }] } });
   await chat({ message: "Hi", context: { ...goalContext, goals: [{ ...goal, reading: letters }] } });
 

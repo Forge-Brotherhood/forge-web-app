@@ -1,12 +1,18 @@
 /**
  * Bible Provider Factory
  *
- * Creates the appropriate Bible provider based on BIBLE_API_PROVIDER env var.
+ * Routes each translation to a provider that actually supplies it.
  */
 
 import { type BibleProvider, type BibleProviderType, BibleProviderError } from './types';
 import { AoLabBibleProvider } from './aoLabProvider';
 import { ApiBibleProvider } from './apiBibleProvider';
+import {
+  SUPPORTED_TRANSLATIONS,
+  AO_LAB_AVAILABLE_TRANSLATIONS,
+  getDefaultTranslation,
+  isTranslationSupported,
+} from './translationMaps';
 
 // Re-export types and utilities
 export { type BibleProvider, type BibleProviderType, BibleProviderError } from './types';
@@ -15,6 +21,7 @@ export {
   type SupportedTranslation,
   getAvailableTranslations,
   getDefaultTranslation,
+  isTranslationSupported,
 } from './translationMaps';
 
 /**
@@ -25,11 +32,11 @@ const DEFAULT_PROVIDER: BibleProviderType = 'aolab';
 /**
  * Cached provider instance.
  */
-let cachedProvider: BibleProvider | null = null;
-let cachedProviderType: BibleProviderType | null = null;
+const cachedProviders = new Map<BibleProviderType, BibleProvider>();
 
 /**
- * Get the current provider type from environment.
+ * Preferred provider for translations available from both sources.
+ * BSB and NLT always use their own providers, regardless of this setting.
  */
 export function getCurrentProviderType(): BibleProviderType {
   const envProvider = process.env.BIBLE_API_PROVIDER?.toLowerCase().trim();
@@ -65,30 +72,44 @@ function createProvider(type: BibleProviderType): BibleProvider {
 }
 
 /**
- * Get the Bible provider instance.
- * Uses cached instance if available and provider type hasn't changed.
+ * Translations enabled by the server's configured credentials.
  */
-export function getBibleProvider(): BibleProvider {
-  const currentType = getCurrentProviderType();
+export function getEnabledTranslations(): readonly string[] {
+  return process.env.API_BIBLE_KEY?.trim()
+    ? SUPPORTED_TRANSLATIONS
+    : AO_LAB_AVAILABLE_TRANSLATIONS;
+}
 
-  // Return cached instance if type matches
-  if (cachedProvider && cachedProviderType === currentType) {
-    return cachedProvider;
+export function getDefaultBibleTranslation(): string {
+  const preferred = getDefaultTranslation(getCurrentProviderType());
+  return getEnabledTranslations().includes(preferred) ? preferred : 'BSB';
+}
+
+/** Get a provider for the requested translation, without substituting another Bible. */
+export function getBibleProvider(translation: string): BibleProvider {
+  const normalized = translation.trim().toUpperCase();
+  if (!isTranslationSupported(normalized)) {
+    throw new BibleProviderError(`Unsupported Bible translation: ${normalized || '(empty)'}`, 400, 'factory');
   }
 
-  // Create new instance
-  cachedProvider = createProvider(currentType);
-  cachedProviderType = currentType;
+  const currentType = normalized === 'BSB'
+    ? 'aolab'
+    : normalized === 'NLT'
+      ? 'apibible'
+      : process.env.API_BIBLE_KEY?.trim() ? getCurrentProviderType() : 'aolab';
 
-  console.log(`[BibleProvider] Using ${currentType} provider`);
-
-  return cachedProvider;
+  let provider = cachedProviders.get(currentType);
+  if (!provider) {
+    provider = createProvider(currentType);
+    cachedProviders.set(currentType, provider);
+    console.log(`[BibleProvider] Using ${currentType} provider`);
+  }
+  return provider;
 }
 
 /**
  * Reset the cached provider (useful for testing).
  */
 export function resetBibleProvider(): void {
-  cachedProvider = null;
-  cachedProviderType = null;
+  cachedProviders.clear();
 }
