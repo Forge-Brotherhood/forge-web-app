@@ -40,10 +40,11 @@ export const CacheKeys = {
 
   /**
    * Key for verse of the day
-   * e.g., "bible:votd:BSB:2024-01-15"
+   * v2: discard text cached before translation-specific provider routing.
+   * e.g., "bible:votd:v2:BSB:2024-01-15"
    */
   verseOfTheDay: (translation: string, date: string): string =>
-    `bible:votd:${translation.toUpperCase()}:${date}`,
+    `bible:votd:v2:${translation.toUpperCase()}:${date}`,
 
   /**
    * Key for LLM explanation

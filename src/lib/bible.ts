@@ -42,7 +42,7 @@ export class BibleServiceError extends Error {
 
 function normalizeTranslation(translation: string): string {
   const normalized = translation.trim().toUpperCase();
-  return normalized || DEFAULT_TRANSLATION;
+  return normalized;
 }
 
 /**
@@ -111,6 +111,17 @@ function filterFootnotesForElements(
 class BibleService {
   private kv = getKVClient();
 
+  private getProvider(translation: string) {
+    try {
+      return getBibleProvider(translation);
+    } catch (error) {
+      if (error instanceof BibleProviderError) {
+        throw new BibleServiceError(error.message, error.statusCode, error);
+      }
+      throw error;
+    }
+  }
+
   private isStructuredChapterContent(value: unknown): value is BibleChapterContent {
     if (!value || typeof value !== 'object') return false;
     const v = value as Record<string, unknown>;
@@ -140,8 +151,8 @@ class BibleService {
   async getBooks(
     translation: string = DEFAULT_TRANSLATION
   ): Promise<BibleBook[]> {
-    const provider = getBibleProvider();
     const normalizedTranslation = normalizeTranslation(translation);
+    const provider = this.getProvider(normalizedTranslation);
     const cacheKey = CacheKeys.bibleBooks(normalizedTranslation, provider.name);
 
     // 1. Check cache first
@@ -181,8 +192,8 @@ class BibleService {
     bookId: string,
     translation: string = DEFAULT_TRANSLATION
   ): Promise<BibleChapter[]> {
-    const provider = getBibleProvider();
     const normalizedTranslation = normalizeTranslation(translation);
+    const provider = this.getProvider(normalizedTranslation);
     const cacheKey = CacheKeys.bibleChapters(normalizedTranslation, bookId, provider.name);
 
     // 1. Check cache first
@@ -224,8 +235,8 @@ class BibleService {
     chapterId: string,
     translation: string = DEFAULT_TRANSLATION
   ): Promise<BibleChapterContent> {
-    const provider = getBibleProvider();
     const normalizedTranslation = normalizeTranslation(translation);
+    const provider = this.getProvider(normalizedTranslation);
     const cacheKey = CacheKeys.chapterContent(normalizedTranslation, chapterId, provider.name);
 
     // 1. Check cache first
@@ -271,8 +282,8 @@ class BibleService {
     reference: string,
     translation: string = DEFAULT_TRANSLATION
   ): Promise<BiblePassage> {
-    const provider = getBibleProvider();
     const normalizedTranslation = normalizeTranslation(translation);
+    const provider = this.getProvider(normalizedTranslation);
     const normalizedReference = reference.trim();
     const cacheKey = CacheKeys.passage(normalizedTranslation, normalizedReference, provider.name);
 

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { bibleService, BibleServiceError } from "@/lib/bible";
 import { getTodaysVerse } from "@/lib/votdList";
-import { getCurrentProviderType, getDefaultTranslation } from "@/lib/bible/providers";
+import { getDefaultBibleTranslation } from "@/lib/bible/providers";
 import { type VerseOfTheDay } from "@/core/models/bibleModels";
 import { getKVClient, CacheKeys, isCacheFresh, CACHE_TTL_SECONDS } from "@/lib/kv";
 
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const providerDefault = getDefaultTranslation(getCurrentProviderType());
+    const providerDefault = getDefaultBibleTranslation();
     const translation = searchParams.get("translation") || providerDefault;
     const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
 
