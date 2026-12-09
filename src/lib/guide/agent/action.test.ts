@@ -64,11 +64,11 @@ test("2. one thing a day about one matter, unless it follows on", () => {
   assert.equal(check(action({ follows: { actionId: OTHER, answer: "I'll try it" } }), { planned }), null);
 });
 
-test("3. at most four notifications a day", () => {
-  const planned = [1, 2, 3, 4].map((n) => action({ id: `2222222${n}-2222-4222-8222-222222222222`, thread: `matter ${n}` }));
-  assert.match(check(action(), { planned })!, /already has 4 notifications/);
+test("3. at most eight notifications a day", () => {
+  const planned = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => action({ id: `2222222${n}-2222-4222-8222-222222222222`, thread: `matter ${n}` }));
+  assert.match(check(action(), { planned })!, /already has 8 notifications/);
   assert.equal(check(action({ push: null }), { planned }), null);
-  assert.equal(check(action(), { planned: planned.slice(0, 3) }), null);
+  assert.equal(check(action(), { planned: planned.slice(0, 7) }), null);
 });
 
 test("4. no push in quiet hours unless near one of their own send times", () => {
@@ -102,6 +102,7 @@ const args = (over: Partial<SendActionArgs> = {}): SendActionArgs => ({
   target_goal: null,
   push: { title: "For your table tonight", body: "A reading and a prayer." },
   matters: 3,
+  timed: true,
   card: null,
   opening: [
     { kind: "text", text: "Here is what I put together.", block: null },

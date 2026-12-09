@@ -171,6 +171,7 @@ const sendArgs = (over: object = {}) => ({
   target_goal: null,
   push: { title: "For your table", body: "A reading for supper." },
   matters: 3,
+  timed: true,
   card: null,
   opening: [{ kind: "text", text: "Here it is.", block: null }],
   choices: ["Thanks"],
@@ -190,32 +191,48 @@ test("a refused action goes back to the model as text, and the fixed one is kept
 
 const homeCard = { title: "For your table", body: "A reading for supper.", chips: [] };
 
-test("of the conversations rated 4 or higher, the highest reaches them at once with its notification and the others go on Home now without one", async () => {
-  const later = { day: "2026-12-12", time: "18:00", card: homeCard };
+test("what is not timed reaches Home when the step ends: the highest rated 4 or higher with its notification, the rest without; a timed action keeps its day", async () => {
+  const later = { day: "2026-12-12", time: "18:00", card: homeCard, timed: false };
   const { model, requests } = scripted([
     [call("send_action", sendArgs({ ...later, thread: "one", matters: 4 }), "c1")],
     [call("send_action", sendArgs({ ...later, thread: "two", matters: 3 }), "c2")],
     [call("send_action", sendArgs({ ...later, thread: "three", matters: 5, push: null }), "c3")],
     [call("send_action", sendArgs({ ...later, thread: "three", matters: 5, card: null }), "c4")],
     [call("send_action", sendArgs({ ...later, thread: "four", matters: 5 }), "c5")],
+    [call("send_action", sendArgs({ ...later, thread: "evening before", matters: 3, timed: true }), "c6")],
     [say("Done.")],
   ]);
   // 15:00 UTC is 10:00 in New York, outside quiet hours.
   const result = await runGuideSession(session({ callModel: model }));
   assert.match(requests[1].input.at(-1).output, /^Sent\. Its id is .* You rated it 4: if nothing in this run is rated higher, it reaches them at once/);
-  assert.match(requests[2].input.at(-1).output, /^Sent\. Its id is [0-9a-f-]+\.$/);
+  assert.match(requests[2].input.at(-1).output, /^Sent\. Its id is .*It goes on their Home page when you finish\.$/);
   assert.match(requests[3].input.at(-1).output, /^Not sent\. You rated it 5.*with a notification/);
-  assert.match(requests[4].input.at(-1).output, /^Not sent\. You rated it 5.*Give it a Home card/);
+  assert.match(requests[4].input.at(-1).output, /^Not sent\. It is not timed.*Give it a Home card/);
+  assert.match(requests[6].input.at(-1).output, /^Sent\. Its id is [0-9a-f-]+\.$/);
   assert.deepEqual(
     result.actions.map((a) => [a.thread, a.day, a.time, a.matters, Boolean(a.push)]),
-    [["one", "2026-12-07", "10:00", 4, false], ["two", "2026-12-12", "18:00", 3, true], ["four", "2026-12-07", "10:01", 5, true]]
+    [
+      ["one", "2026-12-07", "10:00", 4, false],
+      ["two", "2026-12-07", "10:00", 3, false],
+      ["four", "2026-12-07", "10:01", 5, true],
+      ["evening before", "2026-12-12", "18:00", 3, true],
+    ]
   );
   // The notification names what reached Home with it, for the phone's icon.
-  assert.deepEqual(result.atOnce, { actionId: result.actions[2].id, also: [result.actions[0].id] });
+  assert.deepEqual(result.atOnce, { actionId: result.actions[2].id, also: [result.actions[0].id, result.actions[1].id] });
+});
+
+test("an untimed action given a moment already past is taken as the soonest one, not refused", async () => {
+  const { model, requests } = scripted([[call("send_action", sendArgs({ thread: "one", day: "2026-12-07", time: "07:16", matters: 4, card: homeCard, timed: false }), "c1")], [say("Done.")]]);
+  // 15:00 UTC is 10:00 in New York.
+  const result = await runGuideSession(session({ callModel: model }));
+  assert.match(requests[1].input.at(-1).output, /^Sent\./);
+  assert.deepEqual([result.actions[0].day, result.actions[0].time, Boolean(result.actions[0].push)], ["2026-12-07", "10:01", true]);
+  assert.equal(result.atOnce?.actionId, result.actions[0].id, "taking the soonest moment does not hold it back from going at once");
 });
 
 test("at once waits for quiet hours to end; of equals the first goes, and one the checks refuse then gives way to the next", async () => {
-  const later = { day: "2026-12-12", time: "18:00", card: homeCard };
+  const later = { day: "2026-12-12", time: "18:00", card: homeCard, timed: false };
   // 10:00 UTC is 05:00 in New York, in quiet hours.
   const early = { now: new Date("2026-12-07T10:00:00Z") };
   const tie = scripted([[call("send_action", sendArgs({ ...later, thread: "one", matters: 5 }), "c1")], [call("send_action", sendArgs({ ...later, thread: "two", matters: 5 }), "c2")], [say("Done.")]]);
@@ -308,10 +325,28 @@ test("the light pass has no search, adds at most two actions of its own, and may
 });
 
 test("each step's instructions load after the soul, with no lab-only parts", () => {
-  for (const name of ["heartbeat", "actions", "light"] as const) {
+  for (const name of ["heartbeat", "actions", "quick", "light"] as const) {
     const prompt = guidePrompt(name);
     assert.ok(prompt.startsWith(GUIDE_SOUL.trim()));
-    assert.match(prompt, /THIS IS NOT A CONVERSATION/);
+    assert.match(prompt, name === "quick" ? /THIS IS A QUICK PASS/ : /THIS IS NOT A CONVERSATION/);
     assert.doesNotMatch(prompt, /person building|\[passage:|\| first \| second \|/);
   }
+  // The quick pass shares how to judge, timing and writing with the actions step, and none of its daily work or files.
+  const quick = guidePrompt("quick");
+  for (const heading of ["JUDGE", "ONE THING A DAY ABOUT ANY ONE MATTER", "WHAT SHOULD NOT WAIT", "THE OPENING MESSAGE", "SEND"]) assert.match(quick, new RegExp(`\\n${heading}\\n`));
+  for (const heading of ["DAILY WORK, FIRST", "CHOOSE", "RECORD"]) assert.doesNotMatch(quick, new RegExp(`\\n${heading}\\n`));
+});
+
+test("a quick pass sends at most two actions and has no file tool", async () => {
+  const { model, requests } = scripted([
+    [call("send_action", sendArgs({ thread: "one" }), "c1")],
+    [call("send_action", sendArgs({ thread: "two" }), "c2")],
+    [call("send_action", sendArgs({ thread: "three" }), "c3")],
+    [say("Done.")],
+  ]);
+  let n = 0;
+  const result = await runGuideSession(session({ kind: "quick", searches: 1, callModel: model, newId: () => `66666666-6666-4666-8666-66666666666${n++}` }));
+  assert.ok(!requests[0].tools.some((t: any) => t.name === "write_file"));
+  assert.match(requests[3].input.at(-1).output, /^Not sent\. A quick pass sends at most 2 actions/);
+  assert.deepEqual(result.actions.map((a) => a.thread), ["one", "two"]);
 });

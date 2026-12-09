@@ -1,5 +1,5 @@
 import { buildShowBlockTool, type GuideBlock, type GuideBlockKind, type ShowBlockResult } from "@/lib/guide/uiBlocks";
-import { localParts } from "@/lib/heartbeat/rules";
+import { clockMinutes, localParts } from "@/lib/heartbeat/rules";
 import { ACTIVITY_SURFACES, buildAction, checkAction, clockOf, sendActionArgs, sendActionTool, soonest, unseenUrl, urlsIn, type GuideAction } from "./action";
 import { buildActivity } from "./activity";
 import { MODEL_TIMEOUT_MS, REASONING_EFFORT, SEND_NOW_FROM, TIERS, costCents } from "./config";
@@ -16,7 +16,8 @@ import { namesOf, refuseQuery, searchWeb } from "./search";
  * Nothing here logs.
  */
 
-export type StepKind = "heartbeat" | "actions" | "light";
+/** "quick": a quick pass, the actions step alone on what is new since the last run (contract §10). */
+export type StepKind = "heartbeat" | "actions" | "quick" | "light";
 
 /** Cards an opening may hold: those that need nothing from a live chat turn (a church search, a passage on screen). */
 export const OPENING_BLOCK_KINDS: GuideBlockKind[] = [
@@ -153,7 +154,7 @@ function inputFor(s: SessionInput, folder: Folder): string {
   const now = `# NOW\n\n${[s.first, ...s.standing].join("\n")}`;
   const isNew = (e: Entry) => !s.seen.has(e.id);
   const known =
-    s.kind === "actions" && s.seen.size > 0
+    (s.kind === "actions" || s.kind === "quick") && s.seen.size > 0
       ? actionsKnown(s, folder)
       : s.seen.size === 0
         ? `# WHAT YOU KNOW\n\n${s.kind !== "actions" ? "This is your first time with this person, so all of it is new.\n\n" : ""}${section("About them", lines(s.entries))}\n\n${section("Around them", lines(s.around))}`
@@ -168,7 +169,7 @@ function inputFor(s: SessionInput, folder: Folder): string {
   }`;
   const coming = comingUpSection(s.goals, comingReadings(s.goals, s.planned, localParts(s.now, s.timezone).date));
   const files = `# YOUR FOLDER\n\n${folder.files.size ? [...folder.files].map(([name, content]) => `## ${name}\n\n${content.trim()}`).join("\n\n") : "It is empty."}`;
-  return [now, known, ...(s.kind !== "heartbeat" ? [planned] : []), ...(s.kind !== "light" ? [coming] : []), ...(s.kind === "light" ? [town] : []), files].join("\n\n");
+  return [now, known, ...(s.kind !== "heartbeat" ? [planned] : []), ...(s.kind === "heartbeat" || s.kind === "actions" ? [coming] : []), ...(s.kind === "light" ? [town] : []), files].join("\n\n");
 }
 
 export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
@@ -183,14 +184,14 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   const sendClocks = s.sendTimes.map((t) => localParts(t, s.timezone).minutes);
   const blocks = new Map<string, GuideBlock>();
   const actions: GuideAction[] = [];
-  /** This run's actions the agent rated high enough to reach the person at once. */
-  const urgent: GuideAction[] = [];
+  /** This step's actions that are not timed: they reach Home when it ends, and the highest rated may interrupt. */
+  const landing: GuideAction[] = [];
   let ownActions = 0;
 
   const tools =
     s.kind === "heartbeat"
       ? [WRITE_FILE, ...(s.searches > 0 ? [SEARCH_WEB] : [])]
-      : [WRITE_FILE, ...(s.searches > 0 ? [SEARCH_WEB] : []), sendActionTool(s.kind === "light"), SHOW_BLOCK];
+      : [...(s.kind === "quick" ? [] : [WRITE_FILE]), ...(s.searches > 0 ? [SEARCH_WEB] : []), sendActionTool(s.kind === "light"), SHOW_BLOCK];
 
   const handle = async (name: string, args: any): Promise<string> => {
     if (name === "write_file") {
@@ -225,13 +226,21 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       if (s.kind === "light" && own && ownActions >= TIERS.free.ownActions) {
         return refusal(`Not sent. A pass adds at most ${TIERS.free.ownActions} actions of its own. Choose from the town's set, or let this one go.`);
       }
-      // What matters enough reaches them at once (below, when the step ends): the highest rated with its
-      // notification, the others on Home without one. A reading, a follow-on and a pick from the town's
+      if (s.kind === "quick" && ownActions >= TIERS.plus.quickActions) return refusal(`Not sent. A quick pass sends at most ${TIERS.plus.quickActions} actions. Finish now.`);
+      // What is not timed reaches Home when the step ends (below), and the highest rated of it, if rated
+      // high enough, interrupts with its notification. A reading, a follow-on and a pick from the town's
       // set always keep their day.
       const { matters } = parsed.data;
-      const atOnce = own && matters >= SEND_NOW_FROM && !parsed.data.follows && (parsed.data.surface === "conversation" || parsed.data.surface === "thread");
-      if (atOnce && !parsed.data.push) return refusal(`Not sent. You rated it ${matters}, and what you rate ${SEND_NOW_FROM} or higher reaches them at once, with a notification. Give it one, in words safe on a lock screen that say nothing private, and send it again with the same rating.`);
-      if (atOnce && parsed.data.surface === "conversation" && !parsed.data.card) return refusal(`Not sent. You rated it ${matters}, and unless it is the highest rated of this run it goes on Home at once as a card, with no notification. Give it a Home card and send it again with the same rating.`);
+      const lands = own && !parsed.data.timed && !parsed.data.follows && (parsed.data.surface === "conversation" || parsed.data.surface === "thread");
+      const mayInterrupt = lands && matters >= SEND_NOW_FROM;
+      if (mayInterrupt && !parsed.data.push) return refusal(`Not sent. You rated it ${matters}, and the highest rated of what is not timed reaches them at once, with a notification. Give it one, in words safe on a lock screen that say nothing private, and send it again with the same rating.`);
+      if (lands && parsed.data.surface === "conversation" && !parsed.data.card) return refusal(`Not sent. It is not timed, so it goes on their Home page when you finish, as a card. Give it a Home card and send it again.`);
+      // Only the highest rated may keep a notification, so one that cannot be it is checked without one.
+      if (lands && !mayInterrupt) parsed.data.push = null;
+      // Its day and time are only where it falls back to, so a moment already past is taken as the soonest one.
+      if (lands && (parsed.data.day < local.date || (parsed.data.day === local.date && clockMinutes(parsed.data.time) <= local.minutes))) {
+        Object.assign(parsed.data, soonest(local.date, local.minutes, s.quiet));
+      }
       let activity;
       if (ACTIVITY_SURFACES.has(parsed.data.surface)) {
         const made = await buildActivity(parsed.data.activity, {
@@ -262,9 +271,10 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       const refused = checkAction(built.action, raw, { today: local.date, nowMinutes: local.minutes, quiet: s.quiet, sendClocks, planned: [...s.planned, ...actions], sources });
       if (refused) return refusal(refused);
       actions.push(built.action);
-      if (atOnce) urgent.push(built.action);
+      if (lands) landing.push(built.action);
       if (own) ownActions++;
-      return atOnce ? `Sent. Its id is ${built.action.id}. You rated it ${matters}: if nothing in this run is rated higher, it reaches them at once with its notification and not on ${built.action.day}. Otherwise it goes on Home at once, without its notification.` : `Sent. Its id is ${built.action.id}.`;
+      if (mayInterrupt) return `Sent. Its id is ${built.action.id}. You rated it ${matters}: if nothing in this run is rated higher, it reaches them at once with its notification. Otherwise it goes on their Home page when you finish, without one.`;
+      return lands ? `Sent. Its id is ${built.action.id}. It goes on their Home page when you finish.` : `Sent. Its id is ${built.action.id}.`;
     }
     return `There is no tool called ${name} here.`;
   };
@@ -300,17 +310,19 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   // One notification at once, at most: the highest rated (the first of equals) that passes the checks at
   // that moment, which is the first outside quiet hours. None when a notification already waits for then.
   const moment = soonest(local.date, local.minutes, s.quiet);
-  const ranked = [...urgent].sort((a, b) => (b.matters ?? 0) - (a.matters ?? 0));
+  const ranked = landing.filter((a) => (a.matters ?? 0) >= SEND_NOW_FROM).sort((a, b) => (b.matters ?? 0) - (a.matters ?? 0));
   const passes = (a: GuideAction, when: { day: string; time: string }) =>
     !checkAction({ ...a, ...when }, "", { today: local.date, nowMinutes: local.minutes, quiet: s.quiet, sendClocks, planned: [...s.planned, ...actions.filter((o) => o !== a)], sources });
-  const first = [...s.planned, ...actions].some((a) => a.push && a.day === moment.day && a.time === moment.time) ? undefined : ranked.find((a) => passes(a, moment));
+  // Another notification already at that moment holds this one back; one of the candidates themselves does not.
+  const waiting = [...s.planned, ...actions].some((a) => a.push && !ranked.includes(a) && a.day === moment.day && a.time === moment.time);
+  const first = waiting ? undefined : ranked.find((a) => passes(a, moment));
   if (first) Object.assign(first, moment);
-  // The others it rated as high interrupt no one: each loses its notification and goes on Home now,
-  // or keeps its day when something about the same matter is already there today. The highest keeps
-  // its notification even when it could not go at once.
+  // Everything else that is not timed interrupts no one: each loses its notification and goes on Home
+  // now, or keeps its day when something about the same matter is already there today. The highest
+  // rated keeps its notification even when it could not go at once.
   const now = { day: local.date, time: clockOf(local.minutes) };
   const landed: GuideAction[] = [];
-  for (const a of ranked) {
+  for (const a of landing) {
     if (a === (first ?? ranked[0])) continue;
     a.push = null;
     if (!passes(a, now)) continue;

@@ -1,9 +1,9 @@
-import { actionsStep, endRun, heartbeatStep, lightStep, startRun } from "./steps";
+import { actionsStep, endRun, heartbeatStep, lightStep, quickStep, startRun } from "./steps";
 
 /**
  * A guide run as a Vercel Workflow (heartbeat-agent-contract.md §10), as church knowledge runs. Only
  * the run id passes between steps, and each step returns only a status string. Plus: a heartbeat,
- * then actions. Free: one light pass.
+ * then actions, or a quick pass (actions only). Free: one light pass.
  */
 export async function guideRun(runId: string) {
   "use workflow";
@@ -14,6 +14,7 @@ export async function guideRun(runId: string) {
   // so the run still ends instead of staying "running".
   try {
     if (kind === "light") status = await lightStep(runId);
+    else if (kind === "quick") status = await quickStep(runId);
     else {
       status = await heartbeatStep(runId);
       // A heartbeat with nothing new is skipped; an idea's day or a reading may still be due.

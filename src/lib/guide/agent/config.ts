@@ -18,7 +18,7 @@ export const MAX_OPENING_CHARS = 6_000;
 export const MAX_OPENING_BLOCKS = 8;
 /** An action's day is at most this many days ahead. */
 export const PLAN_DAYS = 28;
-export const MAX_PUSHES_PER_DAY = 4;
+export const MAX_PUSHES_PER_DAY = 8;
 /** A conversation the agent rates this high, of 5, may reach the person at once and not on the day it gave: the highest of a run does. */
 export const SEND_NOW_FROM = 4;
 /** A push near one of the person's own send times may fall in quiet hours. */
@@ -30,14 +30,17 @@ export const SEND_LATE_MS = 60 * 60_000;
 export const STALE_RUN_MS = 30 * 60_000;
 /** A claimed person is held this long. */
 export const CLAIM_LOCK_MS = 15 * 60_000;
-/** A nudge brings the next run no closer than this after the last one. */
-export const NUDGE_GAP_MS = 2 * 60 * 60_000;
+/** A nudge (an answer) brings a quick pass no closer than this after the last run. */
+export const NUDGE_GAP_MS = 10 * 60_000;
+/** A quick pass looks again this long after the last run, inside QUICK_HOURS of their day. */
+export const QUICK_EVERY_MS = 3 * 60 * 60_000;
+export const QUICK_HOURS = { start: "08:00", end: "21:00" };
 
 export type Tier = "plus" | "free";
 
 /** What each plan gets (contract §10). */
 export const TIERS = {
-  plus: { runsPerDay: 4, searchesPerStep: 3, dueClock: "05:00" },
+  plus: { runsPerDay: 12, searchesPerStep: 3, dueClock: "05:00", quickSearches: 1, quickActions: 2 },
   free: { passesPerMonth: 4, searchesPerStep: 0, everyDays: 7, ownActions: 2 },
 } as const;
 

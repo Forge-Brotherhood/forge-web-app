@@ -3,7 +3,7 @@ import { localParts } from "@/lib/heartbeat/rules";
 import { NEUTRAL_NOTIFICATION_TEXT, NEUTRAL_NOTIFICATION_TITLE } from "@/lib/heartbeat/terms";
 import { CLAIM_LOCK_MS, SEND_LATE_MS, STALE_RUN_MS, type Tier } from "./config";
 import type { GuideStore } from "./store";
-import { capReached, nextDue, runsTodayAfter } from "./tiers";
+import { capReached, nextDue, nextQuick, runsTodayAfter } from "./tiers";
 
 /**
  * One call of the guide's cron (heartbeat-agent-contract.md §7, §10): sweep lapsed grants, send the
@@ -85,24 +85,27 @@ export async function runGuideCron(deps: CronDeps): Promise<CronSummary> {
   for (const person of claimed) {
     try {
       const tier: Tier = (await deps.isPlus(person.userId).catch(() => false)) ? "plus" : "free";
-      if (capReached(tier, person, now)) {
-        await store.release(person.userId, nextDue(tier, now, person.timezone), now);
+      // Claimed before the full run is due: a quick pass, which is for Plus only.
+      const full = person.nextRunAt.getTime() <= now.getTime();
+      if (capReached(tier, person, now) || (!full && tier !== "plus")) {
+        await store.release(person.userId, full ? nextDue(tier, now, person.timezone) : person.nextRunAt, now);
         summary.capped++;
         continue;
       }
       const today = localParts(now, person.timezone).date;
       const runId = await store.openRun(person.userId, {
         tier,
-        kind: tier === "plus" ? "full" : "light",
+        kind: tier === "free" ? "light" : full ? "full" : "quick",
         now,
-        nextRunAt: nextDue(tier, now, person.timezone),
+        nextRunAt: full ? nextDue(tier, now, person.timezone) : person.nextRunAt,
+        nextQuickAt: tier === "plus" ? nextQuick(now, person.timezone) : null,
         dayKey: today,
         runsToday: runsTodayAfter(person, today),
       });
       try {
         await deps.startWorkflow(runId);
         summary.started++;
-        log({ tag: "guide.cron", event: "started", runId, userId: person.userId, tier });
+        log({ tag: "guide.cron", event: "started", runId, userId: person.userId, tier, kind: tier === "free" ? "light" : full ? "full" : "quick" });
       } catch (error) {
         await store.endRun(runId, "failed", `start:${errorName(error)}`, now);
         summary.failed++;

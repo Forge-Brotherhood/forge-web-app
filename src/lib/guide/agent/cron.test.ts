@@ -9,7 +9,7 @@ import { runGuideCron, type CronDeps } from "./cron";
 import { isGuideAgentEnabled, modelFor } from "./config";
 import { nudge } from "./stateApi";
 import type { ClaimedPerson, DueSend, GuideStateRow, GuideStore } from "./store";
-import { capReached, nextDue, nudgeAt } from "./tiers";
+import { capReached, nextDue, nextQuick, nudgeAt } from "./tiers";
 
 after(() => getKVClient().disconnect?.());
 
@@ -23,7 +23,8 @@ class FakeStore implements GuideStore {
   sends: Send[] = [];
   due: ClaimedPerson[] = [];
   push = new Map<string, boolean>();
-  runs: { id: string; userId: string; tier: string; kind: string; nextRunAt: Date; runsToday: number; status: string; error: string | null; startedAt?: Date }[] = [];
+  runs: { id: string; userId: string; tier: string; kind: string; nextRunAt: Date; nextQuickAt?: Date | null; runsToday: number; status: string; error: string | null; startedAt?: Date }[] = [];
+  quickAt = new Map<string, Date>();
   claims = new Map<string, Date | null>();
   released: { userId: string; nextRunAt: Date }[] = [];
   state = new Map<string, GuideStateRow>();
@@ -37,9 +38,9 @@ class FakeStore implements GuideStore {
     return row;
   }
   async nudge(userId: string, at: Date) {
-    const row = this.state.get(userId);
-    if (!row) return false;
-    row.nextRunAt = new Date(Math.min(row.nextRunAt.getTime(), at.getTime()));
+    if (!this.state.get(userId)) return false;
+    const was = this.quickAt.get(userId);
+    this.quickAt.set(userId, was && was < at ? was : at);
     return true;
   }
   async grantExpiresAt() {
@@ -64,7 +65,7 @@ class FakeStore implements GuideStore {
   async claimDue() {
     return this.due.splice(0);
   }
-  async openRun(userId: string, run: { tier: string; kind: string; nextRunAt: Date; runsToday: number }) {
+  async openRun(userId: string, run: { tier: string; kind: string; nextRunAt: Date; nextQuickAt: Date | null; runsToday: number }) {
     const id = `run-${this.runs.length + 1}`;
     this.runs.push({ id, userId, ...run, status: "queued", error: null });
     return id;
@@ -97,7 +98,7 @@ class FakeStore implements GuideStore {
   }
 }
 
-const person = (userId: string, over: Partial<ClaimedPerson> = {}): ClaimedPerson => ({ userId, timezone: TZ, lastRunAt: null, runsToday: 0, dayKey: null, passesThisMonth: 0, monthKey: null, ...over });
+const person = (userId: string, over: Partial<ClaimedPerson> = {}): ClaimedPerson => ({ userId, timezone: TZ, nextRunAt: min(-1), lastRunAt: null, runsToday: 0, dayKey: null, passesThisMonth: 0, monthKey: null, ...over });
 
 function deps(store: FakeStore, over: Partial<CronDeps> = {}) {
   const pushed: { tokens: string[]; payload: PushPayload }[] = [];
@@ -160,25 +161,29 @@ test("a send Apple did not take goes back to pending, to try again", async () =>
   assert.equal(summary.unsent, 1);
 });
 
-test("claimed people get a run by plan: Plus a full run due again at 05:00 local, free a light pass a week on", async () => {
+test("claimed people get a run by plan: Plus a full run due again at 05:00 local or a quick pass, free a light pass a week on", async () => {
   const store = new FakeStore();
-  store.due.push(person("plus-1"), person("free-1"));
+  // plus-2 and free-2 were claimed before their full run is due: for a quick pass, which is Plus only.
+  store.due.push(person("plus-1"), person("free-1"), person("plus-2", { nextRunAt: min(600) }), person("free-2", { nextRunAt: min(600) }));
   const { d, started } = deps(store);
   const summary = await runGuideCron(d);
-  assert.deepEqual(started, ["run-1", "run-2"]);
+  assert.deepEqual(started, ["run-1", "run-2", "run-3"]);
   assert.deepEqual(
-    store.runs.map((r) => [r.userId, r.tier, r.kind, r.nextRunAt.toISOString(), r.runsToday]),
+    store.runs.map((r) => [r.userId, r.tier, r.kind, r.nextRunAt.toISOString(), r.nextQuickAt?.toISOString() ?? null, r.runsToday]),
     [
-      ["plus-1", "plus", "full", "2026-12-08T10:00:00.000Z", 1],
-      ["free-1", "free", "light", "2026-12-14T15:00:00.000Z", 1],
+      // A quick pass may look three hours on: 13:00 in New York.
+      ["plus-1", "plus", "full", "2026-12-08T10:00:00.000Z", "2026-12-07T18:00:00.000Z", 1],
+      ["free-1", "free", "light", "2026-12-14T15:00:00.000Z", null, 1],
+      ["plus-2", "plus", "quick", min(600).toISOString(), "2026-12-07T18:00:00.000Z", 1],
     ]
   );
-  assert.equal(summary.started, 2);
+  assert.deepEqual(store.released.map((r) => [r.userId, r.nextRunAt.toISOString()]), [["free-2", min(600).toISOString()]]);
+  assert.equal(summary.started, 3);
 });
 
-test("caps: Plus four runs a local day, free four passes a local month; a capped person is put back", async () => {
+test("caps: Plus twelve runs a local day, free four passes a local month; a capped person is put back", async () => {
   const store = new FakeStore();
-  store.due.push(person("plus-1", { dayKey: "2026-12-07", runsToday: 4 }), person("free-1", { monthKey: "2026-12", passesThisMonth: 4 }), person("plus-2", { dayKey: "2026-12-06", runsToday: 4 }));
+  store.due.push(person("plus-1", { dayKey: "2026-12-07", runsToday: 12 }), person("free-1", { monthKey: "2026-12", passesThisMonth: 4 }), person("plus-2", { dayKey: "2026-12-06", runsToday: 12 }));
   const { d, started } = deps(store);
   const summary = await runGuideCron(d);
   assert.equal(summary.capped, 2);
@@ -202,28 +207,34 @@ test("a Workflow that will not start fails its run by code", async () => {
 test("plan rules: due times, caps and the nudge", () => {
   assert.equal(nextDue("plus", NOW, TZ).toISOString(), "2026-12-08T10:00:00.000Z");
   assert.equal(nextDue("plus", new Date("2026-12-07T08:00:00Z"), TZ).toISOString(), "2026-12-07T10:00:00.000Z");
-  assert.equal(capReached("plus", person("p", { dayKey: "2026-12-07", runsToday: 3 }), NOW), false);
+  assert.equal(capReached("plus", person("p", { dayKey: "2026-12-07", runsToday: 11 }), NOW), false);
   assert.equal(capReached("free", person("f", { monthKey: "2026-11", passesThisMonth: 4 }), NOW), false);
   assert.equal(nudgeAt(NOW, null).toISOString(), NOW.toISOString());
-  assert.equal(nudgeAt(NOW, min(-30)).toISOString(), min(90).toISOString());
+  assert.equal(nudgeAt(NOW, min(-30)).toISOString(), NOW.toISOString());
+  assert.equal(nudgeAt(NOW, min(-5)).toISOString(), min(5).toISOString());
+  // Quick passes look three hours on, between 08:00 and 21:00 in their day.
+  assert.equal(nextQuick(NOW, TZ).toISOString(), "2026-12-07T18:00:00.000Z");
+  assert.equal(nextQuick(new Date("2026-12-08T00:30:00Z"), TZ).toISOString(), "2026-12-08T13:00:00.000Z", "19:30 plus three hours is past 21:00: 08:00 next day");
+  assert.equal(nextQuick(new Date("2026-12-07T08:00:00Z"), TZ).toISOString(), "2026-12-07T13:00:00.000Z", "03:00 plus three hours is before 08:00: 08:00 that day");
   assert.equal(modelFor("free", { GUIDE_LIGHT_MODEL: "small-model" }), "small-model");
   assert.notEqual(modelFor("free", {}), "");
   assert.equal(isGuideAgentEnabled({ GUIDE_AGENT_ENABLED: "true" }), true);
   assert.equal(isGuideAgentEnabled({}), false);
 });
 
-test("a nudge is Plus only, and never brings the next run within two hours of the last", async () => {
+test("a nudge is Plus only, and brings a quick pass no sooner than ten minutes after the last run", async () => {
   const store = new FakeStore();
   const env = { GUIDE_AGENT_ENABLED: "true" };
   await store.putState("plus-1", { timezone: TZ, sendTimes: [], pushEnabled: true }, min(-600));
   store.state.get("plus-1")!.nextRunAt = min(600);
-  store.state.get("plus-1")!.lastRunAt = min(-30);
+  store.state.get("plus-1")!.lastRunAt = min(-5);
   const isPlus = async (u: string) => u.startsWith("plus");
   assert.equal(await nudge({ store, isPlus, env }, "free-1", NOW), "not_plus");
   assert.equal(await nudge({ store, isPlus, env: {} }, "plus-1", NOW), "off");
   assert.equal(await nudge({ store, isPlus, env }, "plus-9", NOW), "no_state");
   assert.equal(await nudge({ store, isPlus, env }, "plus-1", NOW), "nudged");
-  assert.equal(store.state.get("plus-1")!.nextRunAt.toISOString(), min(90).toISOString());
+  assert.equal(store.quickAt.get("plus-1")!.toISOString(), min(5).toISOString());
+  assert.equal(store.state.get("plus-1")!.nextRunAt.toISOString(), min(600).toISOString(), "the full run keeps its time");
 });
 
 test("a run still queued or running half an hour after it started ends as failed, stale, and its person is released", async () => {

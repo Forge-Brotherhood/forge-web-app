@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import type { ClaimedPerson, DueSend, GuideStateRow, GuideStore, RunInfo } from "./store";
+import type { ClaimedPerson, DueSend, GuideStateRow, GuideStore, RunInfo, RunKind } from "./store";
+
+/** Shared records the person changes. One changed since their last run makes a quick pass worth a look. */
+const QUICK_SIGNALS = ["note", "highlight", "journal", "reading_segment", "goal", "activity", "memory", "life_context", "preferences", "chat_session", "guide_action_status"];
 
 /**
  * The database side of `GuideStore`, in raw SQL as the heartbeat's store is: the claims need
@@ -29,7 +32,7 @@ export const prismaGuideStore: GuideStore = {
 
   async nudge(userId, at, now) {
     const count = await prisma.$executeRaw`
-      UPDATE "GuideState" SET "nextRunAt" = LEAST("nextRunAt", ${at}), "updatedAt" = ${now} WHERE "userId" = ${userId}`;
+      UPDATE "GuideState" SET "nextQuickAt" = LEAST(COALESCE("nextQuickAt", ${at}), ${at}), "updatedAt" = ${now} WHERE "userId" = ${userId}`;
     return count > 0;
   },
 
@@ -71,16 +74,23 @@ export const prismaGuideStore: GuideStore = {
       WITH picked AS MATERIALIZED (
         SELECT s."userId" FROM "GuideState" s
         JOIN "GuideGrant" g ON g."userId" = s."userId"
-        WHERE s."nextRunAt" <= ${now}
+        WHERE (
+            s."nextRunAt" <= ${now}
+            OR (s."nextQuickAt" <= ${now} AND EXISTS (
+              SELECT 1 FROM "VaultRecord" v
+              WHERE v."userId" = s."userId" AND v."scope" = 'shared' AND v."collection" = ANY(${QUICK_SIGNALS})
+                AND v."updatedAt" > COALESCE(s."lastRunAt", TIMESTAMP 'epoch')
+            ))
+          )
           AND (s."claimedUntil" IS NULL OR s."claimedUntil" <= ${now})
           AND g."expiresAt" > ${now}
-        ORDER BY s."nextRunAt" ASC
+        ORDER BY LEAST(s."nextRunAt", COALESCE(s."nextQuickAt", s."nextRunAt")) ASC
         LIMIT ${limit}
         FOR UPDATE OF s SKIP LOCKED
       )
       UPDATE "GuideState" st SET "claimedUntil" = ${lockUntil}
       FROM picked WHERE st."userId" = picked."userId"
-      RETURNING st."userId", st."timezone", st."lastRunAt", st."runsToday", st."dayKey", st."passesThisMonth", st."monthKey"`;
+      RETURNING st."userId", st."timezone", st."nextRunAt", st."lastRunAt", st."runsToday", st."dayKey", st."passesThisMonth", st."monthKey"`;
   },
 
   async openRun(userId, run) {
@@ -90,7 +100,7 @@ export const prismaGuideStore: GuideStore = {
         INSERT INTO "GuideRun" ("id", "userId", "tier", "kind", "status", "startedAt")
         VALUES (${id}, ${userId}, ${run.tier}, ${run.kind}, 'queued', ${run.now})`,
       prisma.$executeRaw`
-        UPDATE "GuideState" SET "lastRunAt" = ${run.now}, "nextRunAt" = ${run.nextRunAt}, "dayKey" = ${run.dayKey}, "runsToday" = ${run.runsToday}, "updatedAt" = ${run.now}
+        UPDATE "GuideState" SET "lastRunAt" = ${run.now}, "nextRunAt" = ${run.nextRunAt}, "nextQuickAt" = ${run.nextQuickAt}, "dayKey" = ${run.dayKey}, "runsToday" = ${run.runsToday}, "updatedAt" = ${run.now}
         WHERE "userId" = ${userId}`,
     ]);
     return id;
@@ -112,7 +122,7 @@ export const prismaGuideStore: GuideStore = {
   },
 
   async release(userId, nextRunAt, now) {
-    await prisma.$executeRaw`UPDATE "GuideState" SET "nextRunAt" = ${nextRunAt}, "claimedUntil" = NULL, "updatedAt" = ${now} WHERE "userId" = ${userId}`;
+    await prisma.$executeRaw`UPDATE "GuideState" SET "nextRunAt" = ${nextRunAt}, "nextQuickAt" = NULL, "claimedUntil" = NULL, "updatedAt" = ${now} WHERE "userId" = ${userId}`;
   },
 
   async loadRun(runId) {
@@ -123,7 +133,7 @@ export const prismaGuideStore: GuideStore = {
   },
 
   async markRunning(runId) {
-    const rows = await prisma.$queryRaw<Array<{ kind: "full" | "light" }>>`
+    const rows = await prisma.$queryRaw<Array<{ kind: RunKind }>>`
       UPDATE "GuideRun" SET "status" = 'running' WHERE "id" = ${runId} AND "status" = 'queued' RETURNING "kind"`;
     return rows[0]?.kind ?? null;
   },

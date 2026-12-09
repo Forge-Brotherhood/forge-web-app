@@ -50,7 +50,7 @@ const step = async (kind: StepKind, runId: string): Promise<StepStatus> => {
   }
 };
 
-/** Queued becomes running. Returns "full", "light", or "none" when there is nothing to run. */
+/** Queued becomes running. Returns "full", "quick", "light", or "none" when there is nothing to run. */
 export async function startRun(runId: string): Promise<string> {
   "use step";
   return (await prismaGuideStore.markRunning(runId)) ?? "none";
@@ -67,6 +67,12 @@ export async function actionsStep(runId: string): Promise<string> {
   return step("actions", runId);
 }
 actionsStep.maxRetries = 0;
+
+export async function quickStep(runId: string): Promise<string> {
+  "use step";
+  return step("quick", runId);
+}
+quickStep.maxRetries = 0;
 
 export async function lightStep(runId: string): Promise<string> {
   "use step";

@@ -936,6 +936,9 @@ model GuideState {
   pushEnabled     Boolean    @default(false)
 
   nextRunAt       DateTime
+  /// Plus: when a quick pass may next look (every three hours, 08:00 to 21:00 local, or sooner on an
+  /// answer). It runs only if a shared record changed since `lastRunAt`. Null until a full run sets it.
+  nextQuickAt     DateTime?
   lastRunAt       DateTime?
   /// A claimed person is held until then (15 minutes), so two runs never overlap.
   claimedUntil    DateTime?

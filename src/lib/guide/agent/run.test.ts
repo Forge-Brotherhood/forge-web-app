@@ -43,6 +43,7 @@ const sendArgs = {
   target_goal: null,
   push: { title: "Something for this week", body: "I put a few thoughts together." },
   matters: 3,
+  timed: true,
   card: null,
   opening: [{ kind: "text", text: `About ${SECRET}.`, block: null }],
   choices: ["Thanks"],
@@ -123,7 +124,7 @@ test("the actions step saves its actions with the folder in one call and schedul
 test("the notification sent at once names what reaches Home with it, and only that one is scheduled", async () => {
   const sealedValues: any[] = [];
   const card = { title: "Something for this week", body: "I put a few thoughts together.", chips: [] };
-  const rounds = [[call("send_action", { ...sendArgs, thread: "one", matters: 5, card }, "a")], [call("send_action", { ...sendArgs, thread: "two", matters: 4, card }, "b")], [say("done")]];
+  const rounds = [[call("send_action", { ...sendArgs, thread: "one", matters: 5, card, timed: false }, "a")], [call("send_action", { ...sendArgs, thread: "two", matters: 4, card, timed: false }, "b")], [say("done")]];
   const h = harness("full", scripted(rounds), { sealWith: (_key, _collection, _id, value) => (sealedValues.push(value), "sealed") });
   assert.equal(await runGuideStep("actions", "run-1", h.deps), "ok");
   // The higher goes a minute from now with its notification; the other is on Home now, without one.
@@ -201,6 +202,39 @@ test("a heartbeat with nothing new calls no model and leaves the run for the act
   assert.equal(h.saves.length, 0);
   assert.equal((h.counted[0] as any).step, "heartbeat");
   assert.deepEqual(h.ended, [], "the Workflow goes on to the actions step");
+});
+
+test("a quick pass looks only at what the person did: the guide's own sends and untouched offers do not wake it", async () => {
+  let called = false;
+  const seenByActions: SharedRecord = { collection: "guide_state", id: "actions", value: { seen: ["journal:old"] }, updatedAt: NOW };
+  const quiet = [...records, seenByActions];
+  const h = harness("full", async () => ((called = true), { output: [] }), {
+    listShared: async () => ({ records: quiet, skipped: 0 }),
+    renderEntries: () => ({
+      first: "Today is.",
+      standing: [],
+      entries: [
+        { id: "journal:old", line: "x" },
+        { id: "sent:abc", line: "[sent:abc] Monday, you sent something." },
+        { id: "activity:g1-check_in-1207", line: "[activity:g1-check_in-1207] Monday, you offered a check in. Not taken up yet." },
+      ],
+    }),
+  });
+  assert.equal(await runGuideStep("quick", "run-1", h.deps), "nothing_new");
+  assert.equal(called, false);
+  assert.equal(h.saves.length, 0);
+  assert.equal((h.counted[0] as any).step, "quick");
+});
+
+test("a quick pass with something of theirs new runs the quick prompt with no files, one search and the actions step's seen list", async () => {
+  const requests: any[] = [];
+  const model: ModelCall = async (body) => (requests.push(body), { output: [say("Nothing calls for anything.")], usage: { input_tokens: 100, output_tokens: 50 } });
+  const h = harness("full", model);
+  assert.equal(await runGuideStep("quick", "run-1", h.deps), "ok");
+  assert.equal(requests.length, 1);
+  assert.match(JSON.stringify(requests[0]), /instructions for quick/);
+  assert.deepEqual(requests[0].tools.map((t: any) => t.name), ["search_web", "send_action", "show_block"]);
+  assert.deepEqual(h.saves[0].map((w) => `${w.collection}/${w.id}`), ["guide_state/actions"]);
 });
 
 test("a light pass with something new counts a pass in the local month", async () => {
