@@ -1,6 +1,6 @@
 import { buildShowBlockTool, type GuideBlock, type GuideBlockKind, type ShowBlockResult } from "@/lib/guide/uiBlocks";
 import { localParts } from "@/lib/heartbeat/rules";
-import { ACTIVITY_SURFACES, buildAction, checkAction, sendActionArgs, sendActionTool, soonest, unseenUrl, urlsIn, type GuideAction } from "./action";
+import { ACTIVITY_SURFACES, buildAction, checkAction, clockOf, sendActionArgs, sendActionTool, soonest, unseenUrl, urlsIn, type GuideAction } from "./action";
 import { buildActivity } from "./activity";
 import { MODEL_TIMEOUT_MS, REASONING_EFFORT, SEND_NOW_FROM, TIERS, costCents } from "./config";
 import type { Entry } from "./entries";
@@ -80,7 +80,11 @@ export type SessionCounts = Usage & {
 };
 
 /** `seen`: every entry id this step was given, kept as guide_state "seen" (heartbeat, light) or "actions". */
-export type SessionResult = { folder: Folder; actions: GuideAction[]; seen: string[]; counts: SessionCounts };
+/**
+ * `atOnce`: the action whose notification goes at once, and the ids of the run's other actions that
+ * reach Home with it, for the phone to count (contract §7). Null when nothing is sent at once.
+ */
+export type SessionResult = { folder: Folder; actions: GuideAction[]; seen: string[]; counts: SessionCounts; atOnce: { actionId: string; also: string[] } | null };
 
 const WRITE_FILE = {
   type: "function",
@@ -221,11 +225,13 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       if (s.kind === "light" && own && ownActions >= TIERS.free.ownActions) {
         return refusal(`Not sent. A pass adds at most ${TIERS.free.ownActions} actions of its own. Choose from the town's set, or let this one go.`);
       }
-      // What matters enough may reach them at once (below, when the step ends). A reading, a follow-on and a
-      // pick from the town's set always keep their day.
+      // What matters enough reaches them at once (below, when the step ends): the highest rated with its
+      // notification, the others on Home without one. A reading, a follow-on and a pick from the town's
+      // set always keep their day.
       const { matters } = parsed.data;
       const atOnce = own && matters >= SEND_NOW_FROM && !parsed.data.follows && (parsed.data.surface === "conversation" || parsed.data.surface === "thread");
       if (atOnce && !parsed.data.push) return refusal(`Not sent. You rated it ${matters}, and what you rate ${SEND_NOW_FROM} or higher reaches them at once, with a notification. Give it one, in words safe on a lock screen that say nothing private, and send it again with the same rating.`);
+      if (atOnce && parsed.data.surface === "conversation" && !parsed.data.card) return refusal(`Not sent. You rated it ${matters}, and unless it is the highest rated of this run it goes on Home at once as a card, with no notification. Give it a Home card and send it again with the same rating.`);
       let activity;
       if (ACTIVITY_SURFACES.has(parsed.data.surface)) {
         const made = await buildActivity(parsed.data.activity, {
@@ -258,7 +264,7 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       actions.push(built.action);
       if (atOnce) urgent.push(built.action);
       if (own) ownActions++;
-      return atOnce ? `Sent. Its id is ${built.action.id}. You rated it ${matters}: if nothing in this run is rated higher, it reaches them at once and not on ${built.action.day}.` : `Sent. Its id is ${built.action.id}.`;
+      return atOnce ? `Sent. Its id is ${built.action.id}. You rated it ${matters}: if nothing in this run is rated higher, it reaches them at once with its notification and not on ${built.action.day}. Otherwise it goes on Home at once, without its notification.` : `Sent. Its id is ${built.action.id}.`;
     }
     return `There is no tool called ${name} here.`;
   };
@@ -294,11 +300,22 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   // One notification at once, at most: the highest rated (the first of equals) that passes the checks at
   // that moment, which is the first outside quiet hours. None when a notification already waits for then.
   const moment = soonest(local.date, local.minutes, s.quiet);
-  if (![...s.planned, ...actions].some((a) => a.push && a.day === moment.day && a.time === moment.time)) {
-    const first = [...urgent]
-      .sort((a, b) => (b.matters ?? 0) - (a.matters ?? 0))
-      .find((a) => !checkAction({ ...a, ...moment }, "", { today: local.date, nowMinutes: local.minutes, quiet: s.quiet, sendClocks, planned: [...s.planned, ...actions.filter((o) => o !== a)], sources }));
-    if (first) Object.assign(first, moment);
+  const ranked = [...urgent].sort((a, b) => (b.matters ?? 0) - (a.matters ?? 0));
+  const passes = (a: GuideAction, when: { day: string; time: string }) =>
+    !checkAction({ ...a, ...when }, "", { today: local.date, nowMinutes: local.minutes, quiet: s.quiet, sendClocks, planned: [...s.planned, ...actions.filter((o) => o !== a)], sources });
+  const first = [...s.planned, ...actions].some((a) => a.push && a.day === moment.day && a.time === moment.time) ? undefined : ranked.find((a) => passes(a, moment));
+  if (first) Object.assign(first, moment);
+  // The others it rated as high interrupt no one: each loses its notification and goes on Home now,
+  // or keeps its day when something about the same matter is already there today. The highest keeps
+  // its notification even when it could not go at once.
+  const now = { day: local.date, time: clockOf(local.minutes) };
+  const landed: GuideAction[] = [];
+  for (const a of ranked) {
+    if (a === (first ?? ranked[0])) continue;
+    a.push = null;
+    if (!passes(a, now)) continue;
+    Object.assign(a, now);
+    landed.push(a);
   }
   if (s.kind === "actions") counts.leadInsMissing = missingLeadIns().length;
   addUsage(counts, loop.usage);
@@ -311,5 +328,6 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
     actions,
     seen: [...s.entries, ...s.around].map((e) => e.id),
     counts,
+    atOnce: first ? { actionId: first.id, also: landed.map((a) => a.id) } : null,
   };
 }

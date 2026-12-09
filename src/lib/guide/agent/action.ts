@@ -76,7 +76,7 @@ export const sendActionTool = (light: boolean) => {
     surface: { type: "string", enum: [...SURFACES] },
     target_goal: { ...strOrNull, description: 'For surface "thread": the goal id whose conversation it goes in, or null for the general conversation. Otherwise null.' },
     push: { ...nullableObject({ title: str, body: str }), description: "The notification, or null." },
-    matters: { type: "integer", enum: [1, 2, 3, 4, 5], description: "How much this is worth interrupting them for, 1 to 5. A conversation rated 4 or 5 needs a notification, and the highest rated of the run reaches them at once, whatever day you gave." },
+    matters: { type: "integer", enum: [1, 2, 3, 4, 5], description: "How much this is worth interrupting them for, 1 to 5. A conversation rated 4 or 5 needs a notification and a Home card: the highest rated of the run reaches them at once with its notification, and the others go on Home at once without one, whatever day you gave." },
     card: {
       ...nullableObject({
         title: str,
@@ -215,7 +215,7 @@ export function buildAction(
 
 // MARK: At once
 
-const clockOf = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+export const clockOf = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
 /** The first moment a notification may go: a minute from now, or the end of quiet hours when that minute is in them. */
 export function soonest(today: string, nowMinutes: number, quiet: { start: string; end: string }): { day: string; time: string } {
