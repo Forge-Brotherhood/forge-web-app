@@ -72,6 +72,7 @@ Important: the current migration set is **incremental** (it assumes the base sch
 - **Configured here**: `vercel-build` runs `prisma migrate deploy` before `next build` **only when**:
   - `VERCEL_ENV=production`
   - `RUN_PRISMA_MIGRATIONS=true`
+- **Migration connection**: that step connects over `DIRECT_URL` (the direct, unpooled address) when it is set, and `DATABASE_URL` otherwise. Prisma holds a session advisory lock while migrating, and a pooled connection can keep it after the build ends, so the next build fails with `P1002`. The app itself stays on `DATABASE_URL`.
 
 This lets you deploy code safely even if production hasn’t been baselined to Prisma migrations yet (common if you used `prisma db push` historically).
 
