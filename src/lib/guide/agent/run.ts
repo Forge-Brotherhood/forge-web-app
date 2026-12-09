@@ -4,7 +4,7 @@ import type { GuideKeys, SharedRecord } from "@/lib/guide/vault/sharedVault";
 import { addDays, localParts, zonedInstant } from "@/lib/heartbeat/rules";
 import { guideActionSchema, type GuideAction } from "./action";
 import { TIERS, modelFor } from "./config";
-import type { Entry } from "./entries";
+import { isTheirs, type Entry } from "./entries";
 import { folderWrites } from "./folder";
 import { GuideModelError, type ModelCall } from "./model";
 import type { PromptName } from "./prompts";
@@ -43,8 +43,8 @@ export const READ_COLLECTIONS = [
 
 export type StepStatus = "ok" | "nothing_new" | "no_actions_due" | "no_grant" | "missing" | "not_running" | "failed";
 
-/** The guide_state record of the entry ids a kind of step has had: the heartbeat's and the light pass's, or the actions step's. */
-const seenId = (kind: StepKind) => (kind === "actions" ? "actions" : "seen");
+/** The guide_state record of the entry ids a kind of step has had: the heartbeat's and the light pass's, or the actions step's (which a quick pass shares). */
+const seenId = (kind: StepKind) => (kind === "actions" || kind === "quick" ? "actions" : "seen");
 
 const DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
 
@@ -166,6 +166,14 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       }
     }
 
+    // A quick pass looks only when the person did or said something it has not seen: an answer, a note,
+    // a reading, a conversation. What the guide itself sent or offered does not wake it.
+    if (kind === "quick" && !entries.some((e) => !seen?.has(e.id) && isTheirs(e))) {
+      await deps.store.addCounts(runId, NO_COUNTS, kind);
+      log({ status: "nothing_new", records: records.length, skipped });
+      return "nothing_new";
+    }
+
     // Nothing new since the last heartbeat: the folder stands, and the actions step decides for itself.
     if (kind === "heartbeat" && fresh === 0) {
       await deps.store.addCounts(runId, NO_COUNTS, kind);
@@ -199,7 +207,7 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       timezone: run.timezone,
       quiet: { start: run.quietStart, end: run.quietEnd },
       sendTimes: run.sendTimes,
-      searches: kind === "light" ? TIERS.free.searchesPerStep : TIERS.plus.searchesPerStep,
+      searches: kind === "light" ? TIERS.free.searchesPerStep : kind === "quick" ? TIERS.plus.quickSearches : TIERS.plus.searchesPerStep,
       callModel: deps.callModel,
       resolveBlock: (json, blockId) => deps.resolveBlock(run.userId, json, blockId),
       goals,

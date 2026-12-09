@@ -21,6 +21,8 @@ export type GuideStateRow = {
 export type ClaimedPerson = {
   userId: string;
   timezone: string;
+  /** Due for a full run when this has come; otherwise claimed for a quick pass. */
+  nextRunAt: Date;
   lastRunAt: Date | null;
   runsToday: number;
   dayKey: string | null;
@@ -34,7 +36,7 @@ export type DueSend = { id: string; userId: string; sealed: string; sendAt: Date
 export type RunInfo = {
   userId: string;
   tier: Tier;
-  kind: "full" | "light";
+  kind: RunKind;
   status: string;
   timezone: string;
   quietStart: string;
@@ -44,12 +46,15 @@ export type RunInfo = {
 
 export type RunStatus = "done" | "skipped" | "failed";
 
+/** Plus: a full run (heartbeat, then actions) or a quick pass (actions only). Free: a light pass. */
+export type RunKind = "full" | "quick" | "light";
+
 export interface GuideStore {
   // Device-facing
   getState(userId: string): Promise<GuideStateRow | null>;
   /** Creates the state (first run due now) or updates what the phone sends. */
   putState(userId: string, input: { timezone: string; sendTimes: Date[]; pushEnabled: boolean }, now: Date): Promise<GuideStateRow>;
-  /** Brings the next run to `at` unless it is already sooner. False when there is no state. */
+  /** Brings the next quick pass to `at` unless it is already sooner. False when there is no state. */
   nudge(userId: string, at: Date, now: Date): Promise<boolean>;
   grantExpiresAt(userId: string): Promise<Date | null>;
 
@@ -62,19 +67,22 @@ export interface GuideStore {
   claimDueSends(now: Date, notBefore: Date, limit: number): Promise<DueSend[]>;
   /** A claimed send that did not go: held (push off, no device) or back to pending (to try again). */
   markSend(id: string, state: "held" | "pending"): Promise<void>;
-  /** People due now with a live grant, locked until `lockUntil` (FOR UPDATE SKIP LOCKED). */
+  /**
+   * People due now with a live grant, locked until `lockUntil` (FOR UPDATE SKIP LOCKED): due for a full
+   * run, or for a quick pass with a shared record changed since their last run.
+   */
   claimDue(now: Date, lockUntil: Date, limit: number): Promise<ClaimedPerson[]>;
-  /** Creates a queued run and moves the person's next run, counting a Plus run on its day. */
-  openRun(userId: string, run: { tier: Tier; kind: "full" | "light"; now: Date; nextRunAt: Date; dayKey: string; runsToday: number }): Promise<string>;
+  /** Creates a queued run and moves the person's next run and quick pass, counting a Plus run on its day. */
+  openRun(userId: string, run: { tier: Tier; kind: RunKind; now: Date; nextRunAt: Date; nextQuickAt: Date | null; dayKey: string; runsToday: number }): Promise<string>;
   /** Ends runs still queued or running that started before `startedBefore` as failed with code "stale", and releases their people's claims. Returns how many. */
   endStaleRuns(startedBefore: Date, now: Date): Promise<number>;
-  /** Puts a person back with a later next run and no other change. */
+  /** Puts a person back with a later next run, and no quick pass until a full run sets one. */
   release(userId: string, nextRunAt: Date, now: Date): Promise<void>;
 
   // Steps
   loadRun(runId: string): Promise<RunInfo | null>;
   /** Queued becomes running. Returns the run's kind, or null when it is missing or already ended. */
-  markRunning(runId: string): Promise<"full" | "light" | null>;
+  markRunning(runId: string): Promise<RunKind | null>;
   /** Adds a step's counts to the run's totals and keeps them under the step's name. */
   addCounts(runId: string, counts: SessionCounts, step: StepKind): Promise<void>;
   /** Counts a free pass in the person's local month. */

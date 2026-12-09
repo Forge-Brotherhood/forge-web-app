@@ -24,6 +24,13 @@ const ACTIVITY_STATUS: Record<string, string> = {
   expired: "It lapsed unopened.",
 };
 
+/**
+ * Whether an entry is something the person did or said, rather than something the guide sent or
+ * offered that they have not touched yet. A quick pass looks only when one of these is new.
+ */
+export const isTheirs = (entry: Entry): boolean =>
+  !/^(sent|outreach):/.test(entry.id) && !(entry.id.startsWith("activity:") && entry.line.includes(ACTIVITY_STATUS.posted));
+
 const flat = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim();
 const short = (id: string) => id.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase();
 const bookName = (bookId: string, fallback?: string | null) => getBookDisplayNameFromCode(bookId) ?? fallback ?? bookId;

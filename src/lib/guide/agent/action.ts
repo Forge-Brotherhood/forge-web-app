@@ -38,6 +38,8 @@ export const guideActionSchema = z.object({
   push: z.object({ title: z.string().trim().min(1).max(80), body: z.string().trim().min(1).max(200) }).nullable(),
   /** How much the agent judged it worth interrupting the person for, 1 to 5. Absent on actions saved before it was asked for. */
   matters: z.number().int().min(1).max(5).optional(),
+  /** Whether its day matters (a reminder before an event, the day after a book ends). Untimed ones reach Home in the run that makes them. Absent on actions saved before it was asked for. */
+  timed: z.boolean().optional(),
   card: z
     .object({
       title: z.string().trim().min(1).max(120),
@@ -76,7 +78,8 @@ export const sendActionTool = (light: boolean) => {
     surface: { type: "string", enum: [...SURFACES] },
     target_goal: { ...strOrNull, description: 'For surface "thread": the goal id whose conversation it goes in, or null for the general conversation. Otherwise null.' },
     push: { ...nullableObject({ title: str, body: str }), description: "The notification, or null." },
-    matters: { type: "integer", enum: [1, 2, 3, 4, 5], description: "How much this is worth interrupting them for, 1 to 5. A conversation rated 4 or 5 needs a notification and a Home card: the highest rated of the run reaches them at once with its notification, and the others go on Home at once without one, whatever day you gave." },
+    matters: { type: "integer", enum: [1, 2, 3, 4, 5], description: "How much this is worth interrupting them for, 1 to 5. Of what is not timed, the conversation rated highest, if 4 or 5, interrupts them at once with its notification; the rest go on Home without one. So a conversation rated 4 or 5 needs a notification and a Home card." },
+    timed: { type: "boolean", description: "True only when the day itself matters: a reminder before an event, the day after a book ends, a check-back after a gap, a reading. False for everything else, which reaches their Home page when you finish, whatever day you gave." },
     card: {
       ...nullableObject({
         title: str,
@@ -123,6 +126,7 @@ export const sendActionArgs = z.object({
   target_goal: z.string().nullable(),
   push: z.object({ title: z.string(), body: z.string() }).nullable(),
   matters: z.number().int().min(1).max(5),
+  timed: z.boolean(),
   card: z.object({ title: z.string(), body: z.string(), chips: z.array(z.object({ source: z.string(), text: z.string() })) }).nullable(),
   opening: z.array(z.object({ kind: z.enum(["text", "block"]), text: z.string().nullable(), block: z.string().nullable() })),
   choices: z.array(z.string()),
@@ -186,6 +190,7 @@ export function buildAction(
     surface: args.surface,
     push: args.push,
     matters: args.matters,
+    timed: args.timed,
     card: args.card,
     opening,
     choices: args.choices,

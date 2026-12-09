@@ -123,11 +123,11 @@ test("two actions on one matter on one day are caught unless the second follows 
   assert.deepEqual(sameMatterSameDay([a, { ...b, day: "2026-12-11" }]), []);
 });
 
-test("more than four notifications on one day are caught", () => {
+test("more than eight notifications on one day are caught", () => {
   const day = (n: number, d = "2026-12-10") => Array.from({ length: n }, (_, i) => action({ thread: `t${i}`, day: d }));
-  assert.deepEqual(crowdedDays(day(4)), []);
-  assert.deepEqual(crowdedDays([...day(5), ...day(2, "2026-12-11")]), ["5 on 2026-12-10"]);
-  assert.deepEqual(crowdedDays([...day(4), action({ thread: "x", push: null })]), [], "an action with no notification does not count");
+  assert.deepEqual(crowdedDays(day(8)), []);
+  assert.deepEqual(crowdedDays([...day(9), ...day(2, "2026-12-11")]), ["9 on 2026-12-10"]);
+  assert.deepEqual(crowdedDays([...day(8), action({ thread: "x", push: null })]), [], "an action with no notification does not count");
 });
 
 test("a web address no source gave is caught", () => {
