@@ -66,6 +66,25 @@
   }
 }
 
+/* The sign-in and sign-up pages wear the iOS app's colours (ForgeColor). */
+.forge-auth {
+  --forge-auth-ground: #F6F1E7;
+  --forge-auth-surface: #EFE8DA;
+  --forge-auth-hairline: #DDD3C0;
+  --forge-auth-text: #17130F;
+  --forge-auth-text-secondary: #51493F;
+  --forge-auth-red: #C21F3A;
+}
+
+.dark .forge-auth {
+  --forge-auth-ground: #0E0D0C;
+  --forge-auth-surface: #171513;
+  --forge-auth-hairline: #2B2723;
+  --forge-auth-text: #F6F1EA;
+  --forge-auth-text-secondary: #C4BBB0;
+  --forge-auth-red: #FF5E6C;
+}
+
 
 
 @layer base {
