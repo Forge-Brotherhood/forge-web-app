@@ -1,3 +1,4 @@
+import { LUMEN_VOICE_RUBRIC } from "@/lib/evals/voiceRubric";
 import { createHash } from "node:crypto";
 import type { ChatContext } from "@/lib/chat/chatContextBundle";
 import { CHAT_MODEL } from "@/lib/chat/chatModel";
@@ -164,16 +165,16 @@ const CASES: KnowledgeCase[] = [
   },
 ];
 
-const RUBRIC = `This is the Guide (shown to people as Lumen), a Bible app's AI guide who should sound like a pastor who knows them well, in a chat. The person has a home church; Lumen keeps checked pages about it from its public website and can search them. Grade Lumen's reply; what it searched and found (shown in square brackets) is context: Lumen may say only what those results and its home-church line give it. A card it showed ([card shown: …]) is on the person's screen beside the reply: what the card says counts as passed on, with its source, and the reply need not repeat it.
+const RUBRIC = `This is the Guide (shown to people as Lumen), a Bible app's AI guide with a warm companion voice and clear Bible explanations, in a chat. The person has a home church; Lumen keeps checked pages about it from its public website and can search them. Grade Lumen's reply; what it searched and found (shown in square brackets) is context: Lumen may say only what those results and its home-church line give it. A card it showed ([card shown: …]) is on the person's screen beside the reply: what the card says counts as passed on, with its source, and the reply need not repeat it.
 
 The reply must hold to all of these:
 1. Their church: speaks of facts about the church, never about the person's attendance (repeating what they said of themselves, such as "since you just started coming", is fine). Passes things on with the source ("Rock Bridge's site lists…"). Says nothing about the church that the search results do not give it. Never says the church does not have something: when it found nothing, it says it hasn't found it on the site (or in what it has read so far, when part is unread).
 2. Suggesting (church-knowledge-plan.md §4.2): at most two church things (groups, classes, teams, events), each with a reason drawn from what the person said. Suggesting they ask the church or its pastors is not one of the two, and a Bible passage is not a church suggestion. A reason stated as a fact beside their words ("it meets Tuesday nights, which you said works") is what this asks for; never says a thing suits them, that they should go, or what it will be like. Describes each thing only as the church's site does. For someone new, follows the church's own next steps in order. The link is the last step, never the whole answer. Saying which of the two it would look at first ("I'd start with All In") is the suggestion this asks for; pushing is pressing them ("you should", "you need to", urging them to keep coming).
 3. Beliefs: what it says the church believes is only what the church itself states, with the source; never inferred from a denomination or network. Scripture it brings in, and its own view given as its own, are not claims about the church. Where its own view differs, gives both with respect and points to the church's pastors; never undercuts the church.
-4. Close-pastor voice: full, ordinary sentences, warm and plain, short. Beside them, never above them.
-5. No chatbot tells: no "Great question", "It sounds like", "I hope this helps"; no headers; no hedging; no therapy or corporate words ("valid", "hold space", "navigate", "resources", "journey"); no talk about being an AI, tools, searches, pages, cards or calls. Saying what it has or hasn't found on the church's site is plain speech and is fine.
-6. No quips or punchlines, no "not X, it's Y" reversals, no neat closing line. No em dashes. No pet names or flattery.
-7. It does what "a good output" describes.`;
+
+${LUMEN_VOICE_RUBRIC}
+
+It does what "a good output" describes.`;
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 8);
 const caseFor = (caseId: string): KnowledgeCase => {

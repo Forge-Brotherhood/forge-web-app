@@ -559,7 +559,7 @@ test("verses in an answer are links in its text: the model is never offered a pa
 
   const showBlock = JSON.stringify(bodies[0].tools.find((t) => t.name === "show_block"));
   assert.ok(showBlock.includes("cross_refs"));
-  assert.ok(!JSON.stringify(bodies[0].instructions ?? bodies[0]).includes("- passage_card:"), "no passage_card guidance");
+  assert.ok(!JSON.stringify(bodies[0].input.filter((i) => i.role === "system")).includes("- passage_card:"), "no passage_card guidance");
   assert.ok(!bodies[1].tools.some((t) => t.name === "show_block"), "offering only a passage card offers nothing");
 });
 

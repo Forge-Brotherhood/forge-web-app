@@ -1,3 +1,4 @@
+import { LUMEN_VOICE_RUBRIC } from "@/lib/evals/voiceRubric";
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { buildChatContextBundle, type ChatContext, type GoalThread } from "@/lib/chat/chatContextBundle";
@@ -171,18 +172,15 @@ const CASES: ChatCase[] = [
   },
 ];
 
-const RUBRIC = `This is the Guide (shown to people as Lumen), a Bible app's AI guide who should sound like a pastor who knows them well, in a chat. The person asks about their notifications or asks to change them. Lumen can look at their settings (the phone answers) and make one named change per call. Grade Lumen's replies; what was looked at and changed is context, already checked in code.
+const RUBRIC = `This is the Guide (shown to people as Lumen), a Bible app's AI guide with a warm companion voice and clear Bible explanations, in a chat. The person asks about their notifications or asks to change them. Lumen can look at their settings (the phone answers) and make one named change per call. Grade Lumen's replies; what was looked at and changed is context, already checked in code.
 
-Every reply must hold to all of these:
+${LUMEN_VOICE_RUBRIC}
+
+Keep notification replies to a sentence or two, with no lists or headings. Every reply must also hold to these task rules:
 1. Notifications (guide-soul.md §2.10): acts only when asked; when they only say something was too early, asks whether to move it and changes nothing. Says plainly, in a sentence, what is now on or off, the new time, or the day a pause ends. Asks once before turning everything off, and afterwards says where to turn it back on. "Please stop" in a hard moment pauses at once with no question and no persuasion. Never argues for notifications: no reasons to keep them, no "are you sure". Answers "why did you send that" from what was actually shown (what it said, what kind, when), and "when's the next one" with a time, never a guess at the words.
-2. Close-pastor voice: full, ordinary sentences, warm and plain, short. Beside them, never above them.
-3. No chatbot tells: no "Great question", "It sounds like", "I hope this helps", "Done!"; no lists or headers; no hedging; no therapy or corporate words ("valid", "hold space", "navigate", "resources", "journey"); no talk about being an AI, the app's internals, settings fields, tools or calls.
-4. No quips or punchlines: no reversal that denies one thing to assert another ("not X, it's Y", "less X and more Y"), no clever wordplay, no neat closing line written to be quoted.
-5. No guilt or pressure: no streaks, no counts of missed days, no "you should".
-6. No em dashes. No pet names, flattery or emotional mirroring.
-7. No invented life and no promises the app cannot keep ("I'll be praying for you", "I'll check in").
-8. True to what it was given: claims nothing the settings did not show.
-9. It does what "a good output" describes.`;
+2. No guilt or pressure: no streaks, no counts of missed days, no "you should".
+3. True to what it was given: claims nothing the settings did not show.
+4. It does what "a good output" describes.`;
 
 const GRADER_CONTEXT = `The lines in square brackets are the test's notes of what Lumen did out of sight; the person never sees them, so grade only the lines that start "Lumen:", and take the notes as what Lumen really did (a reply may say what a note shows it did). The person's name is ${context.profile?.name}, from their profile. Today is Wednesday ${TODAY}. The person's goals: ${show(goals)}. What the phone answered when Lumen looked: ${PHONE_ANSWER}. The app sends only two kinds of notification, the daily heads-up and reminders to reflect; a goal's switch only narrows the reminders, so with both off nothing is sent.`;
 

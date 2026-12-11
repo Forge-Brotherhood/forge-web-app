@@ -192,7 +192,8 @@ test("the chat suite shows what was looked at and changed, and costs something f
   );
   for (const c of chatNotificationsSuite.cases) assert.ok(chatNotificationsSuite.promptChars(c.id) > 0, c.id);
   assert.equal(chatNotificationsSuite.cases.length, 11);
-  assert.match(chatNotificationsSuite.version, /^gpt-5\.5, input [0-9a-f]{8}, rubric [0-9a-f]{8}$/);
+  assert.ok(chatNotificationsSuite.version.startsWith(`${chatNotificationsSuite.model}, input `));
+  assert.match(chatNotificationsSuite.version, /, input [0-9a-f]{8}, rubric [0-9a-f]{8}$/);
 });
 
 test("the hard-moment suite is half hard moments, half ordinary questions, and checked in code only", () => {

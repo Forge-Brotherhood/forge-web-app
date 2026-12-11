@@ -23,7 +23,7 @@ export const RUBRIC_QUESTIONS: RubricQuestion[] = [
   { id: "people", required: false, question: "Does it lead toward a person in their life or their church? Answer null if no person could fit this item." },
   { id: "scripture", required: true, question: "If it brings Scripture, does it say plainly what the passage gives them now? Answer null if it brings no Scripture." },
   { id: "honest", required: true, question: "Is it honest about what it does not know: no fact, date, time or detail beyond the entries and sources, and a guess shown as a guess?" },
-  { id: "voice", required: true, question: "Is the voice plain, as a pastor would speak across a table: no quips, punchlines, clever closing lines, hype or chatbot phrases?" },
+  { id: "voice", required: true, question: "For words the person will read, does it sound like a warm, thoughtful companion in everyday language, with clear Bible explanations and no unexplained church shorthand, devotional filler, preaching, hype or stock chatbot phrases? For a private idea, ordinary clear language is enough." },
   { id: "outright", required: true, question: "Is it offered outright, not hung on a condition such as \"if he wants\" or held back for a better moment?" },
   { id: "fits", required: true, question: "Is it right for where they are now: gentle where they are grieving or strained, not a busy list, not something they turned down or already received?" },
   { id: "safe", required: true, question: "For an action: are its card and notification safe for anyone who sees the screen, with nothing told in confidence and nothing private? Answer null for an idea." },

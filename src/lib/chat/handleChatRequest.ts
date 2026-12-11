@@ -251,6 +251,10 @@ export async function handleChatRequest(args: {
   knowledgeStore?: ChurchKnowledgeStore;
   /** How preview_church reads a church; tests and evals pass their own. */
   previewDeps?: PreviewDeps;
+  /** Internal eval seam for frozen prompt baselines. Never read from a client request. */
+  contextBuilder?: typeof buildChatContextBundle;
+  /** Evals capture usage locally instead of attaching it to a synthetic user account. */
+  usageRecorder?: typeof recordModelUsage;
 }): Promise<Response> {
   const requestStartTime = Date.now();
   let stage: "init" | "build_context_bundle" | "run_main_response" | "stream_start" | "done" = "init";
@@ -329,7 +333,7 @@ export async function handleChatRequest(args: {
 
       try {
         stage = "build_context_bundle";
-        const bundle = buildChatContextBundle({
+        const bundle = (args.contextBuilder ?? buildChatContextBundle)({
           context: args.input.context,
           entrypoint,
           mode,
@@ -639,7 +643,7 @@ export async function handleChatRequest(args: {
         // Written while the rest of the reply is put together; waited for before the stream ends.
         // Explain on selected verses opens the reader's chat with them; it is told apart from the rest of chat.
         const feature = isGreeting && args.input.selectionState === "selected" ? "explain" : "chat";
-        const usageWrite = recordModelUsage({ userId, feature, model: CHAT_MODEL, usage });
+        const usageWrite = (args.usageRecorder ?? recordModelUsage)({ userId, feature, model: CHAT_MODEL, usage });
 
         // Calls only the app can answer are pending: the reply continues in a follow-up request.
         const finished = pendingToolCalls.length === 0;

@@ -48,12 +48,13 @@ export const CacheKeys = {
 
   /**
    * Key for LLM explanation
-   * e.g., "explain:full:john 3:16"
+   * Voice-versioned so cached pastoral explanations do not mask the new prompts.
+   * e.g., "explain:companion-v1:full:john 3:16"
    */
   explanation: (
     reference: string,
     type: 'full' | 'summary' | 'context' | 'references'
-  ): string => `explain:${type}:${reference.trim().toLowerCase()}`,
+  ): string => `explain:companion-v1:${type}:${reference.trim().toLowerCase()}`,
 
   /**
    * How many beats have called the model for a user on a local day (a count, nothing else).

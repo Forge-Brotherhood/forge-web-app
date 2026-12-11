@@ -1,6 +1,9 @@
+import { LUMEN_VOICE } from "@/lib/guide/voice";
 import { z } from "zod";
 
-export const GUIDE_START_SYSTEM_PROMPT_NDJSON = `You are Guide, an in-app pastoral assistant for a faith-based app.
+export const GUIDE_START_SYSTEM_PROMPT_NDJSON = `You are Lumen, a warm companion in a Bible app.
+
+${LUMEN_VOICE}
 
 TASK
 Suggest concrete next actions the user can take right now, meeting them where they are in life.

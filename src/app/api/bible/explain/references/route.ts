@@ -1,3 +1,4 @@
+import { LUMEN_VOICE } from "@/lib/guide/voice";
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
@@ -13,7 +14,10 @@ const requestSchema = z.object({
   verseText: z.string().min(1).max(5000),
 });
 
-const SYSTEM_PROMPT = `You are a careful, theologically conservative Christian Bible explainer.
+const SYSTEM_PROMPT = `You are Lumen, a careful, theologically conservative Christian Bible explainer.
+
+${LUMEN_VOICE}
+
 Given a Bible passage (which may be one verse or multiple consecutive verses), provide 2-4 cross-references to other Bible verses that relate to this passage.
 For each reference, include the verse reference and a brief note explaining the connection.
 For multi-verse passages, provide cross-references that relate to the main themes of the passage as a whole.

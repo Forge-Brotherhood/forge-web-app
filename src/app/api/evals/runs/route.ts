@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { estimateUsd } from "@/lib/evals/cost";
-import { evalSuite } from "@/lib/evals/suites";
+import { EVAL_SUITES, evalSuite } from "@/lib/evals/suites";
+import { canCompareSuites } from "@/lib/evals/compare";
 import { isCronAuthorized } from "@/lib/heartbeat/cronAuth";
 import { prisma } from "@/lib/prisma";
 
@@ -17,9 +18,12 @@ export async function GET(request: NextRequest) {
   if (!isCronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) return unauthorized();
   const suiteId = new URL(request.url).searchParams.get("suiteId");
   if (!suiteId || !evalSuite(suiteId)) return NextResponse.json({ error: "Unknown suite" }, { status: 400 });
+  const suiteIds = new URL(request.url).searchParams.get("includeComparable") === "1"
+    ? EVAL_SUITES.filter((s) => canCompareSuites(evalSuite(suiteId), s)).map((s) => s.id)
+    : [suiteId];
 
   const runs = await prisma.evalRun.findMany({
-    where: { suiteId },
+    where: { suiteId: { in: suiteIds } },
     orderBy: { createdAt: "desc" },
     take: 50,
     include: { results: { select: { passed: true, status: true } } },

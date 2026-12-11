@@ -645,7 +645,7 @@ test("the brief schema caps what a device may send", () => {
 });
 
 test("the prompt is the Guide's voice with the beat's rules, and describes every activity type", () => {
-  assert.match(BEAT_SYSTEM_PROMPT, /You are Guide/);
+  assert.match(BEAT_SYSTEM_PROMPT, /You are Lumen/);
   assert.match(BEAT_SYSTEM_PROMPT, /Never an em dash/);
   for (const type of ACTIVITY_TYPES) assert.ok(BEAT_SYSTEM_PROMPT.includes(`- ${type} (serves`), type);
 });

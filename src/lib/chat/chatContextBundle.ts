@@ -507,7 +507,7 @@ const buildGoalThreadSection = (args: {
   const { goal, thread } = args;
   const lines: string[] = [
     "GOAL THREAD",
-    "This conversation is the ongoing thread about one goal. It is where the goal is worked on, and you are the one helping with it. Talk the way you do everywhere else, as a close pastor, in plain sentences.",
+    "This conversation is the ongoing thread about one goal. It is where the goal is worked on, and you are the one helping with it. Talk the way you do everywhere else, as a warm companion, with clear Bible explanations and everyday language.",
     goal
       ? `The goal is ${goal.id}: "${goal.title.trim()}". ${GOAL_SHAPE_POSTURE[goal.shape]}`
       : `The goal is ${thread.goalId}. It is not in your goals list, so you can't see its details.`,

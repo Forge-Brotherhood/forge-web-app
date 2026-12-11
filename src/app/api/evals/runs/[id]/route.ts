@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { agreement, compareItems } from "@/lib/evals/agreement";
-import { compareRuns } from "@/lib/evals/compare";
+import { canCompareSuites, compareRuns } from "@/lib/evals/compare";
+import { evalSuite } from "@/lib/evals/suites";
 import { isCronAuthorized } from "@/lib/heartbeat/cronAuth";
 import { prisma } from "@/lib/prisma";
 
@@ -13,6 +14,7 @@ type RouteParams = { params: Promise<{ id: string }> };
 // One run and every result in it, with their ratings and how often the grader agrees with them, in this run
 // and across the suite. With compareTo, another run of the same suite case by case, and for suites graded
 // item by item, each rubric question's yes rate and each code check's failures before and after.
+// Matched voice suites may also be compared across suite ids.
 export async function GET(request: NextRequest, { params }: RouteParams) {
   if (!isCronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -38,16 +40,16 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
   if (compareTo) {
     const other = await prisma.evalRun.findUnique({
       where: { id: compareTo },
-      include: { results: { select: { id: true, caseId: true, passed: true, checks: true, items: true, status: true } } },
+      include: { results: { orderBy: [{ caseId: "asc" }, { repeat: "asc" }], include: { ratings: { orderBy: { createdAt: "asc" } } } } },
     });
-    if (!other || other.suiteId !== run.suiteId) {
-      return NextResponse.json({ error: "No run of the same suite to compare with" }, { status: 400 });
+    if (!other || !canCompareSuites(evalSuite(run.suiteId), evalSuite(other.suiteId))) {
+      return NextResponse.json({ error: "Choose a run of the same suite or its matched voice baseline" }, { status: 400 });
     }
     // The earlier of the two is "before", whichever way round they were asked for.
     // A case still running has no verdict yet.
     const done = <T extends { status: string }>(results: T[]) => results.filter((r) => r.status !== "running");
     const [before, after] = other.createdAt <= run.createdAt ? [done(other.results), done(run.results)] : [done(run.results), done(other.results)];
-    comparison = { runId: other.id, cases: compareRuns(before, after), ...compareItems(before, after) };
+    comparison = { runId: other.id, run: other, cases: compareRuns(before, after), ...compareItems(before, after) };
   }
 
   return NextResponse.json({ run, comparison, agreement: agreed }, { headers: { "Cache-Control": "no-store" } });

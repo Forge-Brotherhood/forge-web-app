@@ -11,9 +11,9 @@ import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// One case once: its model call and the grader's. 60 is within every plan.
-export const maxDuration = 60;
-/** A case still marked running after this long is taken to have died, and may be started again. */
+// Voice cases may include multiple chat turns plus grading.
+export const maxDuration = 180;
+/** A case still marked running after this long may be started again. */
 const STALE_MS = 30 * 60_000;
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -43,6 +43,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   }
   const suite = evalSuite(run.suiteId);
   if (!suite) return NextResponse.json({ error: "Unknown suite" }, { status: 400 });
+  if (run.suiteVersion !== suite.version) {
+    return NextResponse.json({ error: "The prompts or rubric changed since this run started. Start a new run to keep versions separate." }, { status: 409 });
+  }
 
   if (suite.workflow) {
     const key = { runId_caseId_repeat: { runId: id, caseId, repeat } };

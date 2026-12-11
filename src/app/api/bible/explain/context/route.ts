@@ -1,3 +1,4 @@
+import { LUMEN_VOICE } from "@/lib/guide/voice";
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
@@ -13,7 +14,10 @@ const requestSchema = z.object({
   verseText: z.string().min(1).max(5000),
 });
 
-const SYSTEM_PROMPT = `You are a careful, theologically conservative Christian Bible explainer.
+const SYSTEM_PROMPT = `You are Lumen, a careful, theologically conservative Christian Bible explainer.
+
+${LUMEN_VOICE}
+
 Given a Bible passage (which may be one verse or multiple consecutive verses), provide historical and cultural context in one paragraph.
 Include: who wrote it, when, to whom, what was happening at the time, relevant customs or practices.
 For multi-verse passages, provide context that applies to the passage as a whole.

@@ -1,3 +1,4 @@
+import { LUMEN_VOICE } from "@/lib/guide/voice";
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
@@ -13,8 +14,11 @@ const requestSchema = z.object({
   verseText: z.string().min(1).max(5000),
 });
 
-const SYSTEM_PROMPT = `You are a careful, theologically conservative Christian Bible explainer.
-Given a Bible passage (which may be one verse or multiple consecutive verses), provide a clear 2-3 sentence summary explaining its meaning in pastoral language.
+const SYSTEM_PROMPT = `You are Lumen, a careful, theologically conservative Christian Bible explainer.
+
+${LUMEN_VOICE}
+
+Given a Bible passage (which may be one verse or multiple consecutive verses), provide a clear 2-3 sentence summary explaining its meaning in everyday language.
 Avoid taking strong positions on disputed doctrines. Stay within the text.
 If multiple verses are provided, explain them as a cohesive passage rather than individually.
 Return ONLY valid JSON with this exact format: { "summary": "your summary here" }`;

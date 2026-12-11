@@ -29,7 +29,7 @@ export const caseUsd = (suite: EvalSuite, caseId: string): number => {
   const chars = suite.promptChars(caseId);
   if (!chars) return 0;
   const graderChars = suite.rubric.length + suite.graderContext(caseId).length + GRADER_EXTRA_CHARS;
-  return callUsd(suite.model, chars, CASE_OUTPUT_TOKENS) + callUsd(GRADER_MODEL, graderChars, GRADER_OUTPUT_TOKENS);
+  return callUsd(suite.model, chars, CASE_OUTPUT_TOKENS * (suite.modelCalls?.(caseId) ?? 1)) + callUsd(GRADER_MODEL, graderChars, GRADER_OUTPUT_TOKENS);
 };
 
 export const estimateUsd = (suite: EvalSuite, caseIds: string[], repeats: number): number =>

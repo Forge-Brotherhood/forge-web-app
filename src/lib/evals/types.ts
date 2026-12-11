@@ -34,6 +34,8 @@ export type CaseRun = {
 
 export type EvalSuite = {
   id: string;
+  /** Only explicitly matched suites may compare across ids. */
+  comparisonGroup?: string;
   title: string;
   description: string;
   /** How many times each case runs by default: the wording varies from run to run. */
@@ -47,6 +49,8 @@ export type EvalSuite = {
   cases: EvalCase[];
   /** Characters sent to the model by one run of a case, or 0 when the case makes no model call. */
   promptChars: (caseId: string) => number;
+  /** Estimated model calls for a multi-turn case; defaults to one. */
+  modelCalls?: (caseId: string) => number;
   /** What the grader is told about the input, beyond the case's summary and expectation. */
   graderContext: (caseId: string) => string;
   run: (caseId: string) => Promise<CaseRun>;

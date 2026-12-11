@@ -2,6 +2,10 @@
  * Two runs of one suite side by side, case by case: how many of each case's repeats passed in the
  * earlier run and in the later one. Cases that got worse come first, then those that got better.
  */
+import type { EvalSuite } from "./types";
+
+export const canCompareSuites = (a: EvalSuite | undefined, b: EvalSuite | undefined): boolean =>
+  Boolean(a && b && (a.id === b.id || (a.comparisonGroup && a.comparisonGroup === b.comparisonGroup && a.rubric === b.rubric)));
 
 export type CaseTally = { passed: number; total: number };
 export type CaseComparison = {

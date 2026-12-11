@@ -18,7 +18,8 @@ export async function GET(request: NextRequest) {
     description: s.description,
     repeats: s.repeats,
     version: s.version,
-    cases: s.cases.map((c) => ({ ...c, usd: caseUsd(s, c.id) })),
+    comparisonGroup: s.comparisonGroup,
+    cases: s.cases.map((c) => ({ ...c, usd: caseUsd(s, c.id), modelCalls: s.promptChars(c.id) ? s.modelCalls?.(c.id) ?? 1 : 0 })),
   }));
   return NextResponse.json({ suites }, { headers: { "Cache-Control": "no-store" } });
 }
