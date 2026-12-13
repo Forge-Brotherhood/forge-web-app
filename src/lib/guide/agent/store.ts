@@ -83,8 +83,8 @@ export interface GuideStore {
   loadRun(runId: string): Promise<RunInfo | null>;
   /** Queued becomes running. Returns the run's kind, or null when it is missing or already ended. */
   markRunning(runId: string): Promise<RunKind | null>;
-  /** Adds a step's counts to the run's totals and keeps them under the step's name. */
-  addCounts(runId: string, counts: SessionCounts, step: StepKind): Promise<void>;
+  /** Adds a step's counts to the run's totals and keeps them under the step's name; "lead_in" is a full run's lead-in call, with its error code if it failed. */
+  addCounts(runId: string, counts: SessionCounts & { error?: string }, step: StepKind | "lead_in"): Promise<void>;
   /** Counts a free pass in the person's local month. */
   countPass(userId: string, monthKey: string): Promise<void>;
   createSends(userId: string, sends: { actionId: string; sendAt: Date; sealed: string }[]): Promise<void>;

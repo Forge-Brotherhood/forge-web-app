@@ -4,7 +4,7 @@ import type { EvalCheck } from "@/lib/evals/types";
 /**
  * The guide suite's grader (heartbeat-agent-plan.md §10, layer 2): yes or no questions written from
  * the lab owner's feedback (scripts/heartbeat-lab/actions.md, JUDGE), asked of each action and of
- * each of the twelve strongest ideas, one item per grader call. A question may not apply to an item;
+ * each of the six strongest ideas, one item per grader call. A question may not apply to an item;
  * its answer is then null. Each item's answers are stored, so a page can show them and set them
  * beside a person's rating of the same item.
  */

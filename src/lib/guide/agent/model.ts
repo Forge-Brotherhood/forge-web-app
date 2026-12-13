@@ -5,17 +5,18 @@
 
 export type ModelResponse = {
   output: any[];
-  usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } };
+  usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } };
 };
 
-/** Tokens, as the Responses API reports them. Cached tokens are part of input; reasoning tokens are part of output. */
-export type Usage = { inputTokens: number; cachedTokens: number; outputTokens: number; reasoningTokens: number };
+/** Tokens, as the Responses API reports them. Cached tokens (read from the cache) and cache-write tokens (written to it) are parts of input; reasoning tokens are part of output. */
+export type Usage = { inputTokens: number; cachedTokens: number; cacheWriteTokens: number; outputTokens: number; reasoningTokens: number };
 
-export const noUsage = (): Usage => ({ inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 });
+export const noUsage = (): Usage => ({ inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 });
 
 export const usageOf = (body: ModelResponse | undefined): Usage => ({
   inputTokens: body?.usage?.input_tokens ?? 0,
   cachedTokens: body?.usage?.input_tokens_details?.cached_tokens ?? 0,
+  cacheWriteTokens: body?.usage?.input_tokens_details?.cache_write_tokens ?? 0,
   outputTokens: body?.usage?.output_tokens ?? 0,
   reasoningTokens: body?.usage?.output_tokens_details?.reasoning_tokens ?? 0,
 });
@@ -24,6 +25,7 @@ export const usageOf = (body: ModelResponse | undefined): Usage => ({
 export const addUsage = (into: Usage, more: Usage): void => {
   into.inputTokens += more.inputTokens;
   into.cachedTokens += more.cachedTokens;
+  into.cacheWriteTokens += more.cacheWriteTokens;
   into.outputTokens += more.outputTokens;
   into.reasoningTokens += more.reasoningTokens;
 };

@@ -9,10 +9,12 @@ import { GuideModelError, addUsage, noUsage, textOf, usageOf, type ModelCall, ty
  * function: it is never logged and never returned.
  *
  * Cache-friendly: the instructions, the tools and the first input are the same bytes in every round,
- * and each round only appends, so every request after the first starts with the one before it. The
- * requests carry a prompt cache key, and on a model that takes them, a cache breakpoint after the
- * first input. On those models the instructions go first in the input, as a developer message: the
- * `instructions` field is placed after the input there and billed in full every round.
+ * and each round only appends, so every request after the first starts with the one before it. On a
+ * model that takes cache breakpoints the instructions go first in the input, as a developer message
+ * (the `instructions` field is placed after the input there and billed in full every round), with one
+ * breakpoint after them and one after the first input. No prompt cache key is sent there: a key keeps
+ * its requests' cache apart, and the instructions and tools are the same for everyone, so without one
+ * a run reads them from the cache another person's run wrote. Other models get the key.
  */
 
 export type ToolHandler = (name: string, args: any) => Promise<string>;
@@ -33,12 +35,7 @@ export async function runAgentLoop(args: {
   input: string;
   tools: object[];
   handle: ToolHandler;
-  /**
-   * Called when the model stops calling tools. Text it returns is sent as a user message and the loop
-   * goes on (within the round cap and budget); null lets the step end.
-   */
-  onFinish?: () => string | null;
-  /** Sent as prompt_cache_key, so the rounds of one step reach the same cache. No content: ids only. */
+  /** Sent as prompt_cache_key on a model without cache breakpoints, so the rounds of one step reach the same cache. No content: ids only. */
   cacheKey?: string;
   maxRounds?: number;
   timeoutMs?: number;
@@ -51,7 +48,7 @@ export async function runAgentLoop(args: {
   const budgetMs = args.budgetMs ?? STEP_BUDGET_MS;
   const cached = takesCacheBreakpoints(args.model);
   const first = cached ? [{ type: "input_text", text: args.input, prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }] : args.input;
-  const exchange: any[] = [...(cached ? [{ role: "developer", content: args.instructions }] : []), { role: "user", content: first }];
+  const exchange: any[] = [...(cached ? [{ role: "developer", content: [{ type: "input_text", text: args.instructions, prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }] }] : []), { role: "user", content: first }];
   const result: LoopResult = { note: "", rounds: 0, usage: noUsage(), stopped: "round_cap" };
 
   while (result.rounds < maxRounds) {
@@ -70,7 +67,7 @@ export async function runAgentLoop(args: {
             ...(cached ? {} : { instructions: args.instructions }),
             input: exchange,
             tools: args.tools,
-            ...(args.cacheKey ? { prompt_cache_key: args.cacheKey } : {}),
+            ...(args.cacheKey && !cached ? { prompt_cache_key: args.cacheKey } : {}),
           },
           signal
         ),
@@ -81,11 +78,6 @@ export async function runAgentLoop(args: {
     result.note = textOf(body) ?? result.note;
     const calls = body.output.filter((item: any) => item?.type === "function_call");
     if (!calls.length) {
-      const more = args.onFinish?.() ?? null;
-      if (more) {
-        exchange.push({ role: "user", content: more });
-        continue;
-      }
       result.stopped = "done";
       break;
     }

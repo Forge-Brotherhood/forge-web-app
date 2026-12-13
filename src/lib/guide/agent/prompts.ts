@@ -9,7 +9,7 @@ import { GUIDE_SOUL } from "@/lib/guide/soul";
  * into the Workflow route.
  */
 
-export type PromptName = "heartbeat" | "actions" | "quick" | "light";
+export type PromptName = "heartbeat" | "actions" | "quick" | "light" | "lead_in";
 
 const PROMPTS_DIR = join(process.cwd(), "src/lib/guide/agent/prompts");
 const read = (file: string) => readFileSync(join(PROMPTS_DIR, file), "utf8").trim();
@@ -27,6 +27,7 @@ export function sectionsOf(text: string, titles: string[]): string {
 
 export const guidePrompt = (name: PromptName): string => {
   if (name === "actions") return systemPrompt(`${read("actions.md")}\n\n${read("writing.md")}`);
+  if (name === "lead_in") return systemPrompt(read("lead-in.md"));
   if (name === "quick") return systemPrompt(`${read("quick.md")}\n\n${sectionsOf(read("actions.md"), QUICK_SHARES)}\n\n${read("writing.md")}`);
   return systemPrompt(read(`${name}.md`));
 };

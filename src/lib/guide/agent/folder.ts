@@ -27,6 +27,18 @@ export function writeFile(folder: Folder, path: string, content: string): string
   return null;
 }
 
+/** Replaces the one place `old` occurs in a file with `next`, or appends `next` when `old` is empty; or says why not. */
+export function editFile(folder: Folder, path: string, old: string, next: string): string | null {
+  if (!FILE_PATH.test(path)) return 'Not written. A file is named like "who.md" or "decisions/work.md".';
+  const body = folder.files.get(path) ?? "";
+  if (!old) return writeFile(folder, path, body + next);
+  if (!folder.files.has(path)) return `Not written. There is no ${path}. Create it with write_file, or append to it with empty old text.`;
+  const at = body.indexOf(old);
+  if (at < 0) return `Not written. The old text is not in ${path}. Copy it exactly as the file has it, and send the edit again.`;
+  if (body.indexOf(old, at + 1) >= 0) return `Not written. The old text occurs more than once in ${path}. Include enough of the lines around it to make it occur once, and send the edit again.`;
+  return writeFile(folder, path, body.slice(0, at) + next + body.slice(at + old.length));
+}
+
 /** The vault writes for the files written this step: a value, or null to delete. */
 export const folderWrites = (folder: Folder, now: Date) =>
   [...folder.written].map((path) => {

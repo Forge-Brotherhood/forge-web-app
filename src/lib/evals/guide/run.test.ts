@@ -18,7 +18,7 @@ const DADS = "https://northsidecc.example/groups/dads";
 const call = (name: string, args: unknown, id = name): any => ({ type: "function_call", name, call_id: id, arguments: JSON.stringify(args) });
 const say = (text: string): any => ({ type: "message", content: [{ type: "output_text", text }] });
 
-const ideas = `## Strongest\n\n${Array.from({ length: 12 }, (_, i) => `${i + 1}. **Opportunity:** He named no margin [c9e1].\n**Idea:** Hand him the Dads' Group details (${DADS}) and the words to say to Mike.\n**Plan:** Church. 17 Dec. New.`).join("\n")}\n\n## For breadth\n\n13. **Opportunity:** x\n**Idea:** Move the morning reminder to 6:00.\n**Plan:** Rest. New.\n`;
+const ideas = `## Strongest\n\n${Array.from({ length: 6 }, (_, i) => `${i + 1}. **Opportunity:** He named no margin [c9e1].\n**Idea:** Hand him the Dads' Group details (${DADS}) and the words to say to Mike.\n**Plan:** Church. 17 Dec. New.`).join("\n")}\n\n## For breadth\n\n7. **Opportunity:** x\n**Idea:** Move the morning reminder to 6:00.\n**Plan:** Rest. New.\n`;
 
 const opening = `## Why now\n\n${Array.from({ length: 310 }, () => "plain").join(" ")} ${DADS}`;
 const sendArgs = {
@@ -120,14 +120,14 @@ test("a whole case runs through the agent's session: ideas and actions are check
   assert.equal(state.actions[0].thread, "dads group");
   assert.ok(state.files["ideas.md"]);
 
-  assert.deepEqual(run.items?.map((i) => i.key), [...Array.from({ length: 12 }, (_, i) => `idea:${i + 1}`), "action:1"], "the twelve strongest, then the action");
-  assert.equal(asked.length, 13);
-  assert.ok(run.items?.slice(0, 12).every((i) => i.graderPass === true && i.checks.every((c) => c.pass)));
-  const act = run.items![12];
+  assert.deepEqual(run.items?.map((i) => i.key), [...Array.from({ length: 6 }, (_, i) => `idea:${i + 1}`), "action:1"], "the six strongest, then the action");
+  assert.equal(asked.length, 7);
+  assert.ok(run.items?.slice(0, 6).every((i) => i.graderPass === true && i.checks.every((c) => c.pass)));
+  const act = run.items![6];
   assert.equal(act.graderPass, false);
   assert.ok(act.checks.every((c) => c.pass), "the action's address came from the recorded search");
   assert.match(act.text, /Notification: A group that ends by 7:15/);
-  assert.deepEqual(run.grade, { pass: false, reason: "12 of 13 items passed the rubric. Failed: action:1." });
+  assert.deepEqual(run.grade, { pass: false, reason: "6 of 7 items passed the rubric. Failed: action:1." });
   const failing = run.checks.filter((c) => !c.pass).map((c) => c.name);
   assert.deepEqual(failing, ["Breadth across the parts of life"], "only church and rest are covered");
   assert.match(run.output, /# Folder[\s\S]*## ideas\.md[\s\S]*# Actions[\s\S]*## Action 1/);
@@ -157,7 +157,7 @@ test("the Workflow stages run the heartbeat, then the actions, then grade, each 
 
   assert.equal(row.status, "done");
   const [done] = finished;
-  assert.equal(done.items?.length, 13);
+  assert.equal(done.items?.length, 7);
   assert.equal(done.grade?.pass, true);
   assert.equal(done.passed, false, "a failed code check fails the case even when the grader passes");
   assert.equal(done.durationMs, 4 * 60_000);

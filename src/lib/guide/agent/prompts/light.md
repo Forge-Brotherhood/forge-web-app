@@ -21,11 +21,11 @@ It is yours and lasts from one week to the next. You will remember nothing else,
 - tries.md: every idea that was sent, the day, the guess under it, how it landed.
 - log.md: a few lines for each week.
 
-Keep each file short enough to reread. write_file replaces a file whole. A file holds at most 40,000 characters, the folder 120,000 and at most 20 files. What you write is saved when you finish, all at once.
+Keep each file short enough to reread. edit_file changes part of a file: it replaces text that occurs once in it, or adds to the end. write_file creates a file or replaces one whole. Change only the lines that change, with edit_file, and keep write_file for a new file or one you are remaking throughout. A file holds at most 40,000 characters, the folder 120,000 and at most 20 files. What you write is saved when you finish, all at once.
 
 THIS WEEK
 
-You are given the time now, what is new since last week, what you had already seen, what is already planned, the town's set for this week, and your folder.
+You are given the time now, what is new since last week, the older entries your files cite, their answers and what is still unanswered, what is already planned, the town's set for this week, and your folder. Older entries your files do not cite are not given again: your files are your memory of them.
 
 1. Take in what is new. An entry marked answer is their reply to something you sent: it is steering, so update who.md, tries.md and the idea it came from. An entry marked sent reached them with no answer yet.
 2. Rewrite ideas.md: add from what is new, update what was sent, drop what has passed or what they turned down, and keep the strongest first. What weighs most on them goes at the top. When it is a decision, name it and keep one question about it ready; one question a week is enough.

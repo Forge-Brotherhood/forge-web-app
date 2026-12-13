@@ -3,12 +3,13 @@ import type { ShowBlockResult } from "@/lib/guide/uiBlocks";
 import type { GuideKeys, SharedRecord } from "@/lib/guide/vault/sharedVault";
 import { addDays, localParts, zonedInstant } from "@/lib/heartbeat/rules";
 import { guideActionSchema, type GuideAction } from "./action";
-import { TIERS, modelFor } from "./config";
+import { ENTRY_WEIGHTS, HEARTBEAT_WEIGHT, LEAD_IN_DAYS, QUICK_WEIGHT, QUIET_DAYS, TIERS, modelFor } from "./config";
 import { isTheirs, type Entry } from "./entries";
 import { folderWrites } from "./folder";
+import { writeLeadIns } from "./leadIn";
 import { GuideModelError, type ModelCall } from "./model";
 import type { PromptName } from "./prompts";
-import { comingReadings, planGoals, type ComingReading, type PlanGoal } from "./schedule";
+import { planGoals, type PlanGoal } from "./schedule";
 import { runGuideSession, type SessionCounts, type StepKind } from "./session";
 import type { GuideStore, RunStatus } from "./store";
 
@@ -48,21 +49,30 @@ const seenId = (kind: StepKind) => (kind === "actions" || kind === "quick" ? "ac
 
 const DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
 
+/** What new entries weigh together (ENTRY_WEIGHTS): a journal or an answer much, a chapter read little. */
+export const weightOf = (entries: Entry[]): number =>
+  entries.reduce((sum, e) => sum + (e.id.startsWith("activity:") && !isTheirs(e) ? 1 : (ENTRY_WEIGHTS[e.id.slice(0, e.id.indexOf(":"))] ?? 1)), 0);
+
 /**
  * Why the actions step should run, or null to skip it without calling the model. It runs when it has
- * never run; when an answer, or a send that went unanswered, has come in since it last ran; when a
- * Plan line in ideas.md names a day from today to three days ahead (an idea's day or its follow-up);
- * or when a goal's reading today or tomorrow has no lead-in.
+ * never run; when an answer, or anything else of theirs, has come in since it last ran; when a send
+ * went unanswered, news around them came in, or a Plan line in ideas.md names a day after the day it
+ * last chose and up to today, but for these three only once QUIET_DAYS have passed since it last chose,
+ * so a person who is away is thought of every third day.
  */
-export function actionsDue(args: { actionsSeen: Set<string> | null; entries: { id: string }[]; ideas: string; coming: ComingReading[]; today: string }): string | null {
+export function actionsDue(args: { actionsSeen: Set<string> | null; lastChose: string | null; entries: Entry[]; around: Entry[]; ideas: string; today: string }): string | null {
   if (!args.actionsSeen) return "first";
-  const fresh = args.entries.filter((e) => !args.actionsSeen!.has(e.id));
+  const isFresh = (e: Entry) => !args.actionsSeen!.has(e.id);
+  const fresh = args.entries.filter(isFresh);
   if (fresh.some((e) => e.id.startsWith("answer:"))) return "answer";
-  if (fresh.some((e) => e.id.startsWith("sent:"))) return "unanswered";
-  const soon = addDays(args.today, 3);
-  const planDays = args.ideas.split("\n").filter((line) => /plan:/i.test(line)).flatMap((line) => line.match(DATE) ?? []);
-  if (planDays.some((day) => day >= args.today && day <= soon)) return "idea_day";
-  if (args.coming.some((c) => c.day <= addDays(args.today, 1) && !c.leadIn)) return "lead_in";
+  if (fresh.some(isTheirs)) return "theirs";
+  const since = args.lastChose ?? "";
+  if (!args.lastChose || addDays(args.lastChose, QUIET_DAYS) <= args.today) {
+    if (fresh.some((e) => e.id.startsWith("sent:"))) return "unanswered";
+    if (args.around.some(isFresh)) return "around";
+    const planDays = args.ideas.split("\n").filter((line) => /plan:/i.test(line)).flatMap((line) => line.match(DATE) ?? []);
+    if (planDays.some((day) => day > since && day <= args.today)) return "idea_day";
+  }
   return null;
 }
 
@@ -72,7 +82,7 @@ export const runEnd = (status: string): { status: RunStatus; error: string | nul
   return { status: ended, error: ended === "failed" ? status : null };
 };
 
-const NO_COUNTS: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, leadInsMissing: 0, costCents: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 };
+const NO_COUNTS: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, leadInsMissing: 0, costCents: 0, fileChars: 0, actionChars: 0, inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 };
 
 export type StepDeps = {
   store: Pick<GuideStore, "loadRun" | "addCounts" | "countPass" | "createSends" | "endRun">;
@@ -138,11 +148,16 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     const { records, skipped } = await deps.listShared(run.userId, keys.shared, READ_COLLECTIONS);
     const files: Record<string, string> = {};
     let seen: Set<string> | null = null;
+    // The local day this kind of step last saved what it had seen: the last heartbeat, or the last time the actions step chose.
+    let seenOn: string | null = null;
     const stored: GuideAction[] = [];
     for (const r of records) {
       const value = r.value as any;
       if (r.collection === "guide_file" && typeof value?.content === "string") files[r.id] = value.content;
-      else if (r.collection === "guide_state" && r.id === seenId(kind) && Array.isArray(value?.seen)) seen = new Set(value.seen.filter((id: unknown) => typeof id === "string"));
+      else if (r.collection === "guide_state" && r.id === seenId(kind) && Array.isArray(value?.seen)) {
+        seen = new Set(value.seen.filter((id: unknown) => typeof id === "string"));
+        seenOn = typeof value.updatedAt === "string" ? localParts(new Date(value.updatedAt), run.timezone).date : null;
+      }
       else if (r.collection === "guide_action") {
         const parsed = guideActionSchema.safeParse(value);
         if (parsed.success) stored.push(parsed.data);
@@ -153,12 +168,34 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     const { first, standing, entries } = deps.renderEntries(records, now, run.timezone);
     const churchId = churchIdOf(records);
     const around = await deps.aroundEntries(churchId, now);
-    const fresh = [...entries, ...around].filter((e) => !seen?.has(e.id)).length;
+    const unseen = [...entries, ...around].filter((e) => !seen?.has(e.id));
+    const fresh = unseen.length;
+    const weight = weightOf(entries.filter((e) => !seen?.has(e.id)));
     const planned = stored.filter((a) => a.day >= today);
     const goals = planGoals(records);
+    const sealSend = (a: GuideAction, also: { also?: string[] } = {}) => ({ actionId: a.id, sendAt: zonedInstant(a.day, a.time, run.timezone), sealed: deps.sealWith(keys!.push, "guide_push", run.userId, { actionId: a.id, title: a.push!.title, body: a.push!.body, ...also }) });
 
+    // A full run writes the near readings' lead-ins by their own call, whether or not the loop runs, and
+    // saves them first: a loop that fails later does not lose them, and it sees them planned. A failure
+    // here is recorded by its code and the step goes on.
     if (kind === "actions") {
-      const why = actionsDue({ actionsSeen: seen, entries: [...entries, ...around], ideas: files["ideas.md"] ?? "", coming: comingReadings(goals, planned, today, 2), today });
+      try {
+        const leadIns = await writeLeadIns({ runId, now, model: modelFor(run.tier), instructions: deps.prompt("lead_in"), first, standing, entries, files, planned, goals, passagesRead: passagesReadOf(entries), timezone: run.timezone, quiet: { start: run.quietStart, end: run.quietEnd }, sendTimes: run.sendTimes, callModel: deps.callModel, resolveCard: (json, kind, blockId, goals) => deps.resolveCard(run.userId, json, kind, blockId, goals), newId: deps.newId ?? randomUUID, days: LEAD_IN_DAYS });
+        if (leadIns.actions.length) {
+          const sends = leadIns.actions.filter((a) => a.push).map((a) => sealSend(a));
+          await deps.saveShared(run.userId, keys.shared, leadIns.actions.map((a) => ({ collection: "guide_action", id: a.id, value: a })));
+          planned.push(...leadIns.actions);
+          if (sends.length) await deps.store.createSends(run.userId, sends);
+        }
+        if (leadIns.counts.rounds) await deps.store.addCounts(runId, leadIns.counts, "lead_in");
+      } catch (error) {
+        await deps.store.addCounts(runId, { ...NO_COUNTS, error: errorCode(error) }, "lead_in");
+        log({ status: "lead_in_failed", error: errorCode(error) });
+      }
+    }
+
+    const why = kind === "actions" ? actionsDue({ actionsSeen: seen, lastChose: seenOn, entries, around, ideas: files["ideas.md"] ?? "", today }) : null;
+    if (kind === "actions") {
       if (!why) {
         await deps.store.addCounts(runId, NO_COUNTS, kind);
         log({ status: "no_actions_due", records: records.length, skipped });
@@ -166,18 +203,22 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       }
     }
 
-    // A quick pass looks only when the person did or said something it has not seen: an answer, a note,
-    // a reading, a conversation. What the guide itself sent or offered does not wake it.
-    if (kind === "quick" && !entries.some((e) => !seen?.has(e.id) && isTheirs(e))) {
+    // A quick pass looks only when the person answered, or did or said enough it has not seen (QUICK_WEIGHT):
+    // a note, a journal entry, a conversation. A chapter read or a highlight waits for more or for the
+    // morning. What the guide itself sent or offered does not wake it.
+    const mine = entries.filter((e) => !seen?.has(e.id) && isTheirs(e));
+    if (kind === "quick" && !mine.some((e) => e.id.startsWith("answer:")) && weightOf(mine) < QUICK_WEIGHT) {
       await deps.store.addCounts(runId, NO_COUNTS, kind);
       log({ status: "nothing_new", records: records.length, skipped });
       return "nothing_new";
     }
 
-    // Nothing new since the last heartbeat: the folder stands, and the actions step decides for itself.
-    if (kind === "heartbeat" && fresh === 0) {
+    // The heartbeat runs the first time, when what is new of theirs weighs HEARTBEAT_WEIGHT, or when anything is new
+    // and the last was QUIET_DAYS ago. Otherwise the folder stands, what is new stays unseen and adds up
+    // towards the next one, and the actions step decides for itself.
+    if (kind === "heartbeat" && seen && weight < HEARTBEAT_WEIGHT && !(fresh > 0 && (!seenOn || addDays(seenOn, QUIET_DAYS) <= today))) {
       await deps.store.addCounts(runId, NO_COUNTS, kind);
-      log({ status: "nothing_new", records: records.length, skipped });
+      log({ status: "nothing_new", records: records.length, skipped, weight });
       return "nothing_new";
     }
 
@@ -219,11 +260,8 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     // Sealed before anything is saved, so nothing is saved if sealing fails.
     const sends = result.actions
       .filter((a) => a.push)
-      .map((a) => {
-        // The notification sent at once also names what reached Home with it, so the phone's icon counts them.
-        const also = a.id === result.atOnce?.actionId && result.atOnce.also.length ? { also: result.atOnce.also } : {};
-        return { actionId: a.id, sendAt: zonedInstant(a.day, a.time, run.timezone), sealed: deps.sealWith(keys!.push, "guide_push", run.userId, { actionId: a.id, title: a.push!.title, body: a.push!.body, ...also }) };
-      });
+      // The notification sent at once also names what reached Home with it, so the phone's icon counts them.
+      .map((a) => sealSend(a, a.id === result.atOnce?.actionId && result.atOnce.also.length ? { also: result.atOnce.also } : {}));
     const writes = [
       ...folderWrites(result.folder, now),
       { collection: "guide_state", id: seenId(kind), value: { seen: result.seen, updatedAt: now.toISOString() } },
@@ -231,8 +269,9 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     ];
     if (writes.length) await deps.saveShared(run.userId, keys.shared, writes);
     if (sends.length) await deps.store.createSends(run.userId, sends);
+    if (why) result.counts.why = why;
     await deps.store.addCounts(runId, result.counts, kind);
-    log({ status: "ok", records: records.length, skipped, ...result.counts, pushes: sends.length });
+    log({ status: "ok", records: records.length, skipped, weight, ...result.counts, pushes: sends.length });
     return "ok";
   } catch (error) {
     return fail(errorCode(error));
