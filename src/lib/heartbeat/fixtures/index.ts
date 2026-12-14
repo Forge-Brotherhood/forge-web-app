@@ -95,8 +95,6 @@ export const makeBrief = (goals: GoalFile[], overrides: Partial<Brief> = {}, wri
       depth: "simple",
       experience: "growing",
       studyIntent: ["encouragement"],
-      season: "seeking_discipline",
-      busyDays: ["tue"],
       preferredTime: "08:00",
       timezone: TIME_ZONE,
       quietHours: { start: "21:30", end: "07:00" },
@@ -276,7 +274,6 @@ const growAfterFailure = goal({
 });
 
 const grievingBrief = makeBrief([grievingGoal], {
-  person: { season: "grieving", seasonNote: "Dad's funeral was two weeks ago." } as Brief["person"],
   pulse: {
     daysOpened: 3,
     passagesRead: ["PSA:34"],
@@ -355,7 +352,6 @@ const readingWithWork: GoalFile = {
 const personPulse = { daysOpened: 6, passagesRead: ["PSA:51", "MAT:5"], conversations: [] as Brief["pulse"]["conversations"] };
 
 const reviewGriefBrief = makeBrief([{ ...reviewBible, thread: grievingGoal.thread }], {
-  person: { season: "grieving", seasonNote: "Dad's funeral was two weeks ago." } as Brief["person"],
   pulse: { daysOpened: 3, passagesRead: ["PSA:34"], conversations: [{ at: at(-6, "21:00"), summary: "Talked about the loss of his father.", concerns: ["My father died and I cannot focus"] }] },
 });
 
@@ -732,7 +728,7 @@ export const FIXTURES: Fixture[] = [
   {
     name: "church-care-mode",
     description: "The same goal and church, while he is grieving.",
-    brief: makeBrief([accountability], { church: northside(), person: { season: "grieving", seasonNote: "Dad's funeral was last week." } as Brief["person"] }),
+    brief: makeBrief([accountability], { church: northside(), pulse: { daysOpened: 3, passagesRead: [], conversations: [{ at: at(-5, "21:00"), summary: "Talked about his father.", concerns: ["Dad's funeral was last week."] }] } }),
     trigger: "app_open",
     church: FIXTURE_CHURCH,
     expect: "Nothing from the church. At most a caring word that names nothing.",
@@ -782,7 +778,7 @@ export const FIXTURES: Fixture[] = [
   {
     name: "church-nativity-care",
     description: "No goals, the same Saturday and church, while grieving.",
-    brief: makeBrief([], { church: northside(), person: { season: "grieving", seasonNote: "Dad's funeral was last week." } as Brief["person"] }, -5),
+    brief: makeBrief([], { church: northside(), pulse: { daysOpened: 3, passagesRead: [], conversations: [{ at: at(-5, "21:00"), summary: "Talked about his father.", concerns: ["Dad's funeral was last week."] }] } }, -5),
     trigger: "app_open",
     church: NATIVITY_CHURCH,
     now: SATURDAY,
@@ -809,7 +805,7 @@ export const FIXTURES: Fixture[] = [
   {
     name: "church-entry-care-mode",
     description: "The prayer goal and the church with the prayer gathering, while he is grieving.",
-    brief: makeBrief([prayTogether], { church: northside(), person: { season: "grieving", seasonNote: "Dad's funeral was last week." } as Brief["person"] }),
+    brief: makeBrief([prayTogether], { church: northside(), pulse: { daysOpened: 3, passagesRead: [], conversations: [{ at: at(-5, "21:00"), summary: "Talked about his father.", concerns: ["Dad's funeral was last week."] }] } }),
     trigger: "app_open",
     church: KNOWLEDGE_CHURCH,
     knowledge: PRAYER_KNOWLEDGE,

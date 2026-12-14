@@ -191,11 +191,6 @@ export const chatContextSchema = z.object({
       explanationStyle: z.string().max(40).optional(),
       experienceLevel: z.string().max(40).optional(),
       studyIntent: z.array(z.string().max(40)).max(8).optional(),
-      season: z.string().max(40).optional(),
-      seasonNote: z.string().max(200).optional(),
-      weeklyCarrying: z.string().max(500).optional(),
-      weeklyHoping: z.string().max(500).optional(),
-      prayerTopics: z.array(z.string().max(200)).max(5).optional(),
     })
     .optional(),
   /** False when the user has turned memory off. */
@@ -276,13 +271,6 @@ const buildUserProfileBlock = (args: {
   explanationStyle?: string;
   experienceLevel?: string;
   userGuidance?: string;
-  life?: {
-    currentSeason?: string;
-    seasonNote?: string;
-    weeklyCarrying?: string;
-    weeklyHoping?: string;
-    prayerTopics?: string[];
-  };
 }): string => {
   const name = args.name?.trim() || "";
   const lines: string[] = [];
@@ -292,15 +280,6 @@ const buildUserProfileBlock = (args: {
   if (args.explanationStyle) lines.push(`Explanation style: ${args.explanationStyle}.`);
   if (args.experienceLevel) lines.push(`Experience level: ${args.experienceLevel}.`);
   if (args.userGuidance?.trim()) lines.push(`Guidance: ${args.userGuidance.trim()}.`);
-
-  const season = args.life?.currentSeason?.trim();
-  const seasonNote = args.life?.seasonNote?.trim();
-  if (season) lines.push(`Current season: ${season}${seasonNote ? ` (${seasonNote})` : ""}.`);
-  if (args.life?.weeklyCarrying?.trim()) lines.push(`Weekly carrying: ${args.life.weeklyCarrying.trim()}.`);
-  if (args.life?.weeklyHoping?.trim()) lines.push(`Weekly hoping: ${args.life.weeklyHoping.trim()}.`);
-  if (args.life?.prayerTopics?.length) {
-    lines.push(`Prayer topics: ${args.life.prayerTopics.slice(0, 5).join(", ")}.`);
-  }
   lines.push("</user_profile>");
   return lines.join("\n");
 };
@@ -691,13 +670,6 @@ export function buildChatContextBundle(args: {
     explanationStyle: profile?.explanationStyle,
     experienceLevel: profile?.experienceLevel,
     userGuidance: userGuidanceFrom(profile?.studyIntent),
-    life: {
-      currentSeason: profile?.season,
-      seasonNote: profile?.seasonNote,
-      weeklyCarrying: profile?.weeklyCarrying,
-      weeklyHoping: profile?.weeklyHoping,
-      prayerTopics: profile?.prayerTopics,
-    },
   });
 
   const notesBlock =

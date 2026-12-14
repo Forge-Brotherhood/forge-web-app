@@ -154,10 +154,9 @@ export const stalenessOf = (brief: Brief, now: Date): { tier: Staleness; ageDays
 
 /** Grief, crisis or a heavy season in what the brief says of the last weeks. */
 export const isCareMode = (brief: Brief): boolean => {
-  const { person, pulse } = brief;
-  if (person.season === "grieving") return true;
+  const { pulse } = brief;
   // Conversation summaries are often about Scripture, so only the user's own concerns are read.
-  const text = [person.seasonNote, person.carrying, ...pulse.conversations.flatMap((c) => c.concerns)].filter(Boolean).join(" . ");
+  const text = pulse.conversations.flatMap((c) => c.concerns).join(" . ");
   const families = sensitiveFamilies(text);
   return CARE_FAMILIES.some((f) => families.has(f));
 };

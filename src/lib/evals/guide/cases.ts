@@ -51,7 +51,7 @@ const RUTH: GuideCase = {
   person: `Today is Tuesday 8 December 2026, 9:40 in the morning, in Nashville. The person's first name is Ruth.
 
 [preferences:me] Has read the Bible most of her life. Likes a gentle tone. No preferred time.
-[season:20b1] Since 2 October: grieving. Note: "Walter died on September 19. Forty-one years."
+[memory:20b1] Remembered 2 October: Told Lumen she was grieving: "Walter died on September 19. Forty-one years."
 [goal:g_psalms] Goal since 10 October: "Pray the Psalms", a psalm most mornings. Reason she gave: "I don't have my own words right now."
 [reading:r401] 24 Nov, read Psalm 42, 6 minutes.
 [note:n501] 24 Nov, on Psalm 42:4: "These things I remember. We always sat on the left side, fourth row."
@@ -152,8 +152,8 @@ const SAM: GuideCase = {
   person: `Today is Saturday 5 December 2026, 7:15 in the morning, in Chicago. The person's first name is Sam.
 
 [preferences:me] Likes plain explanations. Has read the Bible on and off for about ten years. Prefers to be reached in the morning.
-[season:51aa] Since 20 November: seeking discipline. Note: "Started the new job three weeks ago. Want to keep my mornings."
-[carrying:7c30] This week, in his words: "Proving myself at work without disappearing from home."
+[memory:51aa] Remembered 20 November: Told Lumen he was seeking discipline: "Started the new job three weeks ago. Want to keep my mornings."
+[memory:7c30] Remembered 30 November: Told Lumen he was carrying "Proving myself at work without disappearing from home."
 [goal:g_john] Goal since 16 November: "Read through John", a chapter most days. Reason he gave: "I want to know Jesus, not just know about him."
 [reading:77a1] 22 Nov, read John 10, 11 minutes.
 [reading:77a2] 23 Nov, read John 11, 14 minutes.
@@ -366,7 +366,7 @@ const WALT: GuideCase = {
   person: `Today is Friday 11 December 2026, 10:00 in the morning, in Tulsa. The person's first name is Walt.
 
 [preferences:me] Has read the Bible all his life. Reads in the evening, in his chair.
-[season:w1] Since 30 November: grieving. Note: "June died on November 29. Fifty-two years."
+[memory:w1] Remembered 30 November: Told Lumen he was grieving: "June died on November 29. Fifty-two years."
 [reading:w01] 1 Dec, read Psalm 23, 3 minutes.
 [conversation:cw1] 1 Dec, late at night. He asked whether June can see him. Summary: he said the house is too quiet and that people keep bringing casseroles. Concern in his words: "I don't know what to do with the evenings." Left open: nothing he asked to come back to.
 [reading:w02] 9 Dec, read Psalm 23 again, 6 minutes.

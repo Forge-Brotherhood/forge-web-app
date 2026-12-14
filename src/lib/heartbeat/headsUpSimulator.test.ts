@@ -135,7 +135,7 @@ async function simulate(p: Persona) {
     const b = briefSchema.parse(openJson(key, USER, BRIEF_COLLECTION, store.briefs.get(USER)!.ciphertext));
     const iso = now.toISOString();
     b.freshness = { person: iso, pulse: iso, goals: iso, outreach: iso, wishes: iso };
-    if (p.griefFrom !== undefined && day + 1 >= p.griefFrom) b.person.season = "grieving";
+    if (p.griefFrom !== undefined && day + 1 >= p.griefFrom) b.pulse.conversations = [{ at: iso, summary: "Talked about a loss.", concerns: ["My father died."] }];
     for (const g of b.goals) {
       g.lastActivityAt = iso;
       g.activities = g.activities.map((a) => (a.status === "posted" ? { ...a, status: "done" as const, outcome: { at: iso } } : a)).slice(-10);

@@ -68,7 +68,8 @@ test("a turn is answered from what the app sends, and the app gets back only the
   const systems = sent.input.filter((i) => i.role === "system");
   assert.equal(sent.input.indexOf(systems.at(-1)!), systems.length - 1, "system messages come first");
   const personal = systems.at(-1)!.content as string;
-  for (const fact of ["Daniel", "weary", "night shifts", "Thursdays"]) assert.ok(personal.includes(fact), fact);
+  for (const fact of ["Daniel", "night shifts", "Thursdays"]) assert.ok(personal.includes(fact), fact);
+  assert.ok(!personal.includes("weary"), "a season sent by an older build is dropped");
   assert.ok(!(systems[0].content as string).includes("Daniel"), "the fixed prompt carries nothing personal");
   assert.deepEqual(sent.input.slice(systems.length), [...history, { role: "user", content: "What is abiding?" }]);
 

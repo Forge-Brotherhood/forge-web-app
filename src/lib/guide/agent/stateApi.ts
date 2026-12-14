@@ -14,9 +14,10 @@ export const putGuideStateSchema = z.object({
 
 type Deps = { store: GuideStore; isPlus: (userId: string) => Promise<boolean>; env?: Record<string, string | undefined> };
 
-export async function getGuideState(deps: Deps, userId: string): Promise<{ available: boolean; grantExpiresAt: string | null; tier: Tier }> {
-  const [expiresAt, plus] = await Promise.all([deps.store.grantExpiresAt(userId), deps.isPlus(userId).catch(() => false)]);
-  return { available: isGuideAgentEnabled(deps.env), grantExpiresAt: expiresAt?.toISOString() ?? null, tier: plus ? "plus" : "free" };
+/** lastRunAt: when the guide last looked, which "What Lumen remembers" shows. */
+export async function getGuideState(deps: Deps, userId: string): Promise<{ available: boolean; grantExpiresAt: string | null; tier: Tier; lastRunAt: string | null }> {
+  const [expiresAt, plus, state] = await Promise.all([deps.store.grantExpiresAt(userId), deps.isPlus(userId).catch(() => false), deps.store.getState(userId)]);
+  return { available: isGuideAgentEnabled(deps.env), grantExpiresAt: expiresAt?.toISOString() ?? null, tier: plus ? "plus" : "free", lastRunAt: state?.lastRunAt?.toISOString() ?? null };
 }
 
 export async function putGuideState(deps: Deps, userId: string, body: z.infer<typeof putGuideStateSchema>, now: Date): Promise<void> {
