@@ -12,7 +12,7 @@ process.env.OPENAI_API_KEY = "test-key";
 type Body = { input: Array<Record<string, any>>; tools: Array<{ name: string }>; store: unknown; conversation: unknown; instructions?: unknown };
 
 /** Answers each model request with the next scripted output, and records what was sent. */
-const mockModel = (rounds: Array<{ text?: string; output: unknown[] }>) => {
+const mockModel = (rounds: ReadonlyArray<{ text?: string; output: readonly unknown[] }>) => {
   const bodies: Body[] = [];
   let call = 0;
   globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
@@ -619,6 +619,29 @@ test("set_goal reaches the app as a goal event, and the model is told only that 
   );
 });
 
+test("a confirmed replacement can retry completion, create the goal and answer in one turn", async () => {
+  const john = { ...goalContext.goals[0], id: "john", title: "Read John" };
+  const complete = { goalId: john.id, status: "completed" };
+  const title = "Memorize Psalm 16:8–11";
+  const reply = "I marked John complete and added the new goal.";
+  const bodies = mockModel([
+    { output: [call("mixed", "update_goal", { ...complete, workingNotes: "Finished reading John" })] },
+    { output: [call("retry", "update_goal", complete)] },
+    { output: [call("new", "set_goal", { title, shape: "learn", category: "reading", status: "active", confidence: "explicit" })] },
+    { text: reply, output: [message(reply)] },
+  ]);
+  const { events } = await chat({
+    message: "Yes, complete John and add the memorization goal.",
+    context: { ...goalContext, goals: [...goalContext.goals, john] },
+  });
+  const mixed = bodies[1].input.find((i) => i.type === "function_call_output" && i.call_id === "mixed")!;
+  assert.equal(JSON.parse(mixed.output).reason, "status_not_applied");
+  assert.deepEqual(events.filter((e) => e.type === "goal").map((e) => e.changes ?? e.goal.title), [
+    { workingNotes: "Finished reading John" }, { status: "completed" }, title,
+  ]);
+  assert.deepEqual(events.filter((e) => e.type === "delta").map((e) => e.text), [reply]);
+});
+
 test("a fourth goal is refused with nothing sent to the app, and a goal that is not listed is not touched", async () => {
   const three = [...goalContext.goals, { ...goalContext.goals[0], id: "goal-3", title: "Third" }];
   const set = call("call_set", "set_goal", {
@@ -720,6 +743,60 @@ const bibleChat = async (input: Partial<HandleChatInput>) => {
   });
   await response.text();
 };
+
+test("first reader questions reach the model verbatim, with or without a reading goal", async () => {
+  const question = "Is this still the Jewish temple they were going to?";
+  for (const context of [undefined, goalContext]) {
+    const bodies = mockModel([{ output: [message("Yes, the Jewish Temple in Jerusalem.")] }]);
+    await bibleChat({ message: question, verseReference: "Acts of the Apostles 3:1", selectionState: "selected", context });
+    assert.deepEqual(bodies[0].input.at(-1), { role: "user", content: question });
+    assert.match(bodies[0].input.at(-2)!.content, /Acts of the Apostles 3:1/);
+    assert.doesNotMatch(personalPrompt(bodies[0]), /BIBLE READER START/);
+  }
+});
+
+test("first reader map request streams one selected-passage map even if the model only sends prose", async () => {
+  const question = "Show these places on a map";
+  const reference = "Acts of the Apostles 2:9-10";
+  const showMap = call("map", "show_block", { kind: "map_card", places: ["rome"] });
+  const prose = { text: "Here is Rome.", output: [message("Here is Rome.")] };
+  for (const [prompt, rounds, expectedMaps] of [
+    [question, [{ output: [showMap] }, prose], 1],
+    [question, [prose], 1],
+    [`Show me on a map where ${reference} takes place`, [prose], 1],
+    ["Explain these places without a map.", [prose], 0],
+    ["Map Paul's journey in Acts 16", [prose], 0],
+  ] as const) {
+    const bodies = mockModel(rounds);
+    const response = await handleChatRequest({
+      request: new NextRequest("http://localhost/api/bible-chat?stream=1", { method: "POST" }),
+      userId: "user-1",
+      surface: "bible",
+      force: { entrypoint: "bible_reader", mode: "bible" },
+      input: { message: prompt, history: [], verseReference: reference, selectionState: "selected", uiBlocks: ["map_card"] },
+      loadPassagePlaces: async (ref, selection) => {
+        if (ref !== reference || selection !== "selected") return null;
+        return {
+          bookId: "ACT", chapter: 2, chapterReference: "Acts 2",
+          places: [{ id: "rome", name: "Rome", label: "Rome", kind: "point", lat: 41.9, lon: 12.5, confidence: 1000, uncertain: false, verses: [10] }],
+        };
+      },
+    });
+    const events = (await response.text()).trim().split("\n\n").map((line) => JSON.parse(line.slice(6)));
+    assert.deepEqual(bodies[0].input.at(-1), { role: "user", content: prompt });
+    const maps = events.filter((e) => e.type === "block" && e.block.kind === "map_card");
+    assert.equal(maps.length, expectedMaps, prompt);
+    if (expectedMaps) assert.equal(maps[0].block.places[0].id, "rome");
+    assert.ok(events.find((e) => e.type === "done").items.some((item: { content?: string }) => item.content === prompt));
+  }
+});
+
+test("the reader start marker still requests an explanation when a conversation reopens", async () => {
+  const bodies = mockModel([{ output: [message("Explanation.")] }]);
+  await bibleChat({ message: "BIBLE_CHAT_START", selectionState: "selected", history: [message("Earlier.")] });
+  assert.deepEqual(bodies[0].input.at(-1), { role: "user", content: "Begin." });
+  assert.match(personalPrompt(bodies[0]), /BIBLE READER START: SELECTED VERSES/);
+});
 
 test("the goal rule text is in the fixed prompt", () => {
   assert.ok(TOOL_ENABLED_GUIDE_SYSTEM_PROMPT.includes(GOAL_RULE));

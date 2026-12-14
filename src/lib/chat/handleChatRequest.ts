@@ -1,3 +1,4 @@
+import { MAX_ACTIVE_GOALS } from "@/lib/goals/goalTypes";
 import { CHAT_MODEL, takesCacheBreakpoints } from "@/lib/chat/chatModel";
 import { recordModelUsage } from "@/lib/modelUsage";
 import { chatGate } from "@/lib/subscription/gate";
@@ -29,6 +30,7 @@ import {
 import type { ContextToolCall, ResponsesInputMessage } from "@/lib/openai/responsesClient";
 import { addTableVerseActions, extractUiActionsDeterministic, type AIAction } from "@/lib/openai/structuredActions";
 import {
+  BIBLE_CHAT_START_MESSAGE,
   GOAL_THREAD_REFLECT_MESSAGE,
   buildChatContextBundle,
   chatContextSchema,
@@ -54,7 +56,8 @@ import {
   resolveShowBlockCall,
   type GuideBlock,
 } from "@/lib/guide/uiBlocks";
-import { buildChapterGreetingMap, getPassagePlaces } from "@/lib/guide/places";
+import { asksForSelectionMap } from "@/lib/guide/quickActions";
+import { buildChapterGreetingMap, buildMapBlockFromModel, getPassagePlaces } from "@/lib/guide/places";
 
 /**
  * The Guide chat. Nothing about a conversation is stored, here or at the model provider: each
@@ -187,12 +190,13 @@ const logGoalToolResult = (args: { correlationId: string; conversationId: string
   } catch {
     // An output that is not JSON is logged as an unknown reason below.
   }
-  if (parsed.ok === false) {
+  if (result.statusIgnored) {
+    chatLog("info", "goal_tool_status_ignored", { correlationId, conversationId, tool });
+  } else if (parsed.ok === false) {
     const reason = typeof parsed.reason === "string" ? parsed.reason.split(":")[0].trim() : "unknown";
     chatLog("warn", "goal_tool_refused", { correlationId, conversationId, tool, reason });
   } else {
     chatLog("info", "goal_tool_ok", { correlationId, conversationId, tool, action: result.event?.action });
-    if (result.statusIgnored) chatLog("info", "goal_tool_status_ignored", { correlationId, conversationId, tool });
   }
 };
 
@@ -247,6 +251,7 @@ export async function handleChatRequest(args: {
   force?: { entrypoint?: ChatEntrypoint; mode?: ChatMode };
   /** Where the person's church is loaded from; tests and evals pass their own. */
   churchStore?: ChurchChatStore;
+  loadPassagePlaces?: typeof getPassagePlaces;
   /** Where a church's knowledge base is searched; tests and evals pass their own. */
   knowledgeStore?: ChurchKnowledgeStore;
   /** How preview_church reads a church; tests and evals pass their own. */
@@ -302,7 +307,7 @@ export async function handleChatRequest(args: {
   const userId = args.userId;
 
   // A reopened guide reuses its conversation, so detect the greeting by its start message.
-  const isGreeting = entrypoint === "bible_reader" && message === "BIBLE_CHAT_START";
+  const isGreeting = entrypoint === "bible_reader" && message === BIBLE_CHAT_START_MESSAGE;
 
   // Free accounts: the weekly allowance, checked and taken before any model call or stream.
   const gate = await chatGate({ userId, message, isContinuation, isGreeting, selectionState: args.input.selectionState });
@@ -399,7 +404,7 @@ export async function handleChatRequest(args: {
         // Also gives the open chapter, for the "You're reading" marks on timelines and family trees.
         const passagePlaces =
           blockKinds.some((k) => k === "map_card" || k === "timeline" || k === "family_tree") && entrypoint === "bible_reader"
-            ? await getPassagePlaces(args.input.verseReference, args.input.selectionState).catch(() => null)
+            ? await (args.loadPassagePlaces ?? getPassagePlaces)(args.input.verseReference, args.input.selectionState).catch(() => null)
             : null;
         markStage("places");
         const blocks: GuideBlock[] = [];
@@ -494,8 +499,8 @@ export async function handleChatRequest(args: {
           history: args.input.history,
           input,
           tools,
-          // A shown block costs one tool round trip, so allow one more when blocks are on.
-          maxToolIterations: modelBlockKinds.length ? 4 : 3,
+          // Leave room for a card, or a full list's status retry, creation and final answer.
+          maxToolIterations: modelBlockKinds.length || args.input.context?.goals?.length === MAX_ACTIVE_GOALS ? 4 : 3,
           keepLineBreaks: args.input.answerFormat === "structured",
           signal: args.request.signal,
           isClientToolCall: (call) => CLIENT_TOOL_NAMES.has(call.name),
@@ -649,6 +654,26 @@ export async function handleChatRequest(args: {
         const finished = pendingToolCalls.length === 0;
         // Everything written this turn, including before a tool continuation.
         const turnText = `${earlierTurnText(args.input.history)}${finalText}`;
+
+        // A map of the entire selection needs no model-chosen locations. If the model
+        // replied with prose alone, use the same verified places and limits as show_block.
+        // A named destination or a journey could refer to somewhere else.
+        if (
+          finished && !isContinuation && modelBlockKinds.includes("map_card") &&
+          args.input.selectionState === "selected" && args.input.verseReference && passagePlaces?.places.length &&
+          !blocks.some((block) => block.kind === "map_card") &&
+          asksForSelectionMap(message, args.input.verseReference)
+        ) {
+          const map = await buildMapBlockFromModel({
+            blockId: nextBlockId(),
+            places: passagePlaces.places.map((place) => place.id),
+            passage: passagePlaces,
+          });
+          if (map.ok) {
+            blocks.push(map.block);
+            heldBlocks.push(map.block);
+          }
+        }
 
         // The model sometimes ends on a question listing its own choices without offering them.
         const closingOptions =
