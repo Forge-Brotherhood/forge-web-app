@@ -236,24 +236,29 @@ test("a church item raised for a goal goes in that goal's thread with its listed
   assert.match(answers[1], /does not appear in any entry/);
 });
 
-test("once it has chosen before, the actions step is given what is new, what its strongest ideas cite and their signals, not every entry", async () => {
+test("the actions step is given what is new, what today's plan cites and their signals, not every entry", async () => {
   const entries = Array.from({ length: 60 }, (_, i) => ({ id: `note:n${String(i).padStart(7, "0")}`, line: `[note:n${String(i).padStart(7, "0")}] ${"An invented note about the week, a sentence or two long. ".repeat(3)}` }));
   entries.push({ id: "answer:abcd1234", line: '[answer:abcd1234] They chose "I\'ll try it".' });
-  const ideas = "## Strongest\n\n1. **Opportunity:** [note:n0000003] **Idea:** x **Plan:** 2026-12-09\n\n## For breadth\n\n13. **Opportunity:** [note:n0000040]";
+  const files = { "today.md": "2026-12-07\n\nPicks\n- 1 [note:n0000003] A prayer ready; one step.", "open.md": "## Open items\n- 1. A worry [note:n0000003]\n- 13. A hope [note:n0000040]" };
   const inputOf = async (seen: Set<string>) => {
     const { model, inputs } = scripted([[say("Done.")]]);
-    await runGuideSession(session(model, { entries, files: { "ideas.md": ideas }, seen }));
+    await runGuideSession(session(model, { entries, files, seen }));
     return inputs[0];
   };
-  const everything = await inputOf(new Set());
+  const first = await inputOf(new Set());
   const cut = await inputOf(new Set([...entries.slice(0, 59).map((e) => e.id), "answer:abcd1234", "church:info"]));
   assert.match(cut, /# NEW SINCE YOU LAST CHOSE\n\n\[note:n0000059\]/);
-  assert.match(cut, /# WHAT YOUR STRONGEST IDEAS REST ON\n\n\[note:n0000003\]/);
+  assert.match(cut, /# WHAT TODAY'S PLAN RESTS ON\n\n\[note:n0000003\]/);
   assert.match(cut, /# THEIR ANSWERS, AND WHAT IS STILL UNANSWERED\n\n\[answer:abcd1234\]/);
-  assert.ok(!cut.includes("[note:n0000040] An invented") && !cut.includes("[note:n0000010] An invented"), "older entries cited only for breadth, or not at all, are left out");
-  assert.match(everything, /\[note:n0000010\]/);
-  console.log(`actions input on 61 invented entries: ${everything.length} characters with every entry, ${cut.length} cut`);
-  assert.ok(cut.length < everything.length / 2);
+  assert.ok(!cut.includes("[note:n0000040] An invented") && !cut.includes("[note:n0000010] An invented"), "older entries the plan does not cite are left out");
+  // The first time, the heartbeat has just read everything: the plan's entries stand for it.
+  assert.match(first, /# WHAT TODAY'S PLAN RESTS ON\n\n\[note:n0000003\]/);
+  assert.match(first, /# NEW SINCE YOU LAST CHOSE\n\nNothing\./);
+  assert.ok(!first.includes("[note:n0000010] An invented"));
+  // With no plan to go by, the first time it is given everything.
+  const { model, inputs } = scripted([[say("Done.")]]);
+  await runGuideSession(session(model, { entries, files: {}, seen: new Set() }));
+  assert.match(inputs[0], /# WHAT YOU KNOW[\s\S]*\[note:n0000010\]/);
 });
 
 test("an actions step that ends with near readings lacking lead-ins is not told to write them: a full run's own lead-in call does", async () => {

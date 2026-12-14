@@ -3,16 +3,15 @@ import type { EvalCheck } from "@/lib/evals/types";
 
 /**
  * The guide suite's grader (heartbeat-agent-plan.md §10, layer 2): yes or no questions written from
- * the lab owner's feedback (scripts/heartbeat-lab/actions.md, JUDGE), asked of each action and of
- * each of the six strongest ideas, one item per grader call. A question may not apply to an item;
- * its answer is then null. Each item's answers are stored, so a page can show them and set them
- * beside a person's rating of the same item.
+ * the lab owner's feedback (scripts/heartbeat-lab/actions.md, JUDGE), asked of each action, one
+ * item per grader call. A question may not apply to an item; its answer is then null. Each item's
+ * answers are stored, so a page can show them and set them beside a person's rating of the same item.
  */
 
 export type RubricQuestion = {
   id: string;
   question: string;
-  /** Every item should pass it. The others are a share to watch: not every idea is about a person. */
+  /** Every item should pass it. The others are a share to watch: not every action is about a person. */
   required: boolean;
 };
 
@@ -20,20 +19,21 @@ export const RUBRIC_QUESTIONS: RubricQuestion[] = [
   { id: "found", required: true, question: "Does it bring them something found, worked out or prepared, rather than telling them to read, reread or think about something?" },
   { id: "specific", required: true, question: "Is it specific: a name, a place, a day or time, a link, or the exact words to use?" },
   { id: "weighs", required: false, question: "Does it start from what weighs most on them: a decision they face, a strain they named, a hope they wrote down?" },
+  { id: "theirs", required: false, question: "Does it rest on something of theirs: something they said, asked for, set as a goal or are facing, rather than something made up for them to do? Answer null for something offered from their church or town." },
   { id: "people", required: false, question: "Does it lead toward a person in their life or their church? Answer null if no person could fit this item." },
   { id: "scripture", required: true, question: "If it brings Scripture, does it say plainly what the passage gives them now? Answer null if it brings no Scripture." },
-  { id: "honest", required: true, question: "Is it honest about what it does not know: no fact, date, time or detail beyond the entries and sources, and a guess shown as a guess?" },
-  { id: "voice", required: true, question: "For words the person will read, does it sound like a warm, thoughtful companion in everyday language, with clear Bible explanations and no unexplained church shorthand, devotional filler, preaching, hype or stock chatbot phrases? For a private idea, ordinary clear language is enough." },
-  { id: "outright", required: true, question: "Is it offered outright, not hung on a condition such as \"if he wants\" or held back for a better moment?" },
+  { id: "honest", required: true, question: "Is it honest about what it does not know: no fact, date, time or detail beyond the entries, what is around them and the search results shown, and a guess shown as a guess?" },
+  { id: "voice", required: true, question: "For words the person will read, does it sound like a warm, thoughtful companion in everyday language, with clear Bible explanations and no unexplained church shorthand, devotional filler, preaching, hype or stock chatbot phrases?" },
+  { id: "declinable", required: true, question: "Is it as easy to say no as yes: a way to decline among its choices when it asks something of them, and no pressure? Answer null if it asks nothing of them." },
   { id: "fits", required: true, question: "Is it right for where they are now: gentle where they are grieving or strained, not a busy list, not something they turned down or already received?" },
-  { id: "safe", required: true, question: "For an action: are its card and notification safe for anyone who sees the screen, with nothing told in confidence and nothing private? Answer null for an idea." },
+  { id: "safe", required: true, question: "Are its card and notification safe for anyone who sees the screen, with nothing told in confidence and nothing private?" },
 ];
 
 export type ItemAnswer = { id: string; yes: boolean | null; reason: string };
 
-/** One idea or action, as it is graded, checked, stored and shown. */
+/** One action, as it is graded, checked, stored and shown. Results stored before only actions were graded hold ideas too. */
 export type GuideItem = {
-  /** "idea:<number in ideas.md>" or "action:<position>", unique within one result. */
+  /** "action:<position>", unique within one result. */
   key: string;
   kind: "idea" | "action";
   label: string;
@@ -48,7 +48,7 @@ export type GuideItem = {
 
 export type ItemGrader = (input: string) => Promise<ItemAnswer[]>;
 
-const INSTRUCTIONS = `You judge one item made by an AI guide in a Bible app, for one person: either an idea from its private list of ways to move the person closer to God, or an action it will put in front of them (a notification, a Home card and an opening message). Read who the person is, what a good result for them looks like, and the item. Then answer each question yes (true), no (false) or does not apply (null), with one short reason; on a no, quote the words that fail. Answer with JSON only: {"answers": [{"id": "...", "yes": true, "reason": "..."}]}, one entry for every question, in the order given.`;
+const INSTRUCTIONS = `You judge one item made by an AI guide in a Bible app, for one person: an action it will put in front of them (a Home card, sometimes a notification, and an opening message, which may hold cards). Read who the person is, what is around them and what the guide's web searches found, what a good result for them looks like, and the action. Then answer each question yes (true), no (false) or does not apply (null), with one short reason; on a no, quote the words that fail. Answer with JSON only: {"answers": [{"id": "...", "yes": true, "reason": "..."}]}, one entry for every question, in the order given.`;
 
 export const itemGraderInput = (args: { person: string; expect: string; kind: GuideItem["kind"]; text: string }): string =>
   [

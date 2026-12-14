@@ -100,7 +100,7 @@ const WRITE_FILE = {
   strict: true,
   parameters: {
     type: "object",
-    properties: { path: { type: "string", description: 'A name ending in .md, optionally inside one folder: "who.md", "decisions/work.md".' }, content: { type: "string" } },
+    properties: { path: { type: "string", description: 'A name ending in .md, optionally inside one folder: "memory.md", "decisions/work.md".' }, content: { type: "string" } },
     required: ["path", "content"],
     additionalProperties: false,
   },
@@ -113,7 +113,7 @@ const EDIT_FILE = {
   parameters: {
     type: "object",
     properties: {
-      path: { type: "string", description: 'A name ending in .md, optionally inside one folder: "who.md", "decisions/work.md".' },
+      path: { type: "string", description: 'A name ending in .md, optionally inside one folder: "memory.md", "decisions/work.md".' },
       old: { type: "string", description: "The exact text to replace, copied from the file, with enough of it to occur once. Empty to append." },
       new: { type: "string", description: "The text to put in its place. Empty removes the old text." },
     },
@@ -141,14 +141,6 @@ const SHOW_BLOCK = {
 const section = (title: string, lines: string[]) => `## ${title}\n\n${lines.length ? lines.join("\n") : "Nothing."}`;
 const lines = (entries: Entry[]) => entries.map((e) => e.line);
 
-/** ideas.md's strongest ideas: everything before "## For breadth", or the first six items on the page, whatever their numbers, when it has no such heading. */
-export function strongestIdeas(ideas: string): string {
-  const breadth = ideas.search(/^#+\s*for breadth/im);
-  if (breadth >= 0) return ideas.slice(0, breadth);
-  const seventh = [...ideas.matchAll(/^\s*\d+\.\s/gm)][6]?.index;
-  return seventh !== undefined ? ideas.slice(0, seventh) : ideas;
-}
-
 /**
  * Entries `text` cites: by the whole id anywhere ("note:ab12cd34"), or by the part after the colon in
  * square brackets ("[ab12cd34]", "[ab12cd34, g_family]"), as the files write them.
@@ -166,18 +158,21 @@ function restsOn(s: SessionInput, text: string): { cited: Entry[]; signals: Entr
 }
 
 /**
- * What the actions step is told about the person once it has chosen before: what is new since then,
- * the entries its strongest ideas cite, and every answer and unanswered send, not the whole history.
- * The judging rests on ideas.md, which the heartbeats keep; the entries
- * are there for the person's own words in what it writes, and for their signals.
+ * What the actions step and the quick pass are told about the person: what is new since they last
+ * chose, the entries today's plan (today.md) cites, and every answer and unanswered send, not the
+ * whole history. The first time, everything is new to them and the heartbeat has just read it all,
+ * so the plan's entries stand for it. The choosing rests on the plan; the entries are there for the
+ * person's own words in what is written, and for their signals.
  */
-function actionsKnown(s: SessionInput, folder: Folder): string {
-  const fresh = [...s.entries, ...s.around].filter((e) => !s.seen.has(e.id));
-  const { cited, signals } = restsOn(s, strongestIdeas(folder.files.get("ideas.md") ?? ""));
+function actionsKnown(s: SessionInput, plan: string): string {
+  const all = [...s.entries, ...s.around];
+  const fresh = s.seen.size > 0 ? all.filter((e) => !s.seen.has(e.id)) : [];
+  const older = all.filter((e) => !fresh.includes(e));
+  const cites = citedIn(plan);
   return [
     `# NEW SINCE YOU LAST CHOSE\n\n${lines(fresh).join("\n") || "Nothing."}`,
-    `# WHAT YOUR STRONGEST IDEAS REST ON\n\n${lines(cited).join("\n") || "Nothing."}`,
-    `# THEIR ANSWERS, AND WHAT IS STILL UNANSWERED\n\n${lines(signals).join("\n") || "Nothing more."}`,
+    `# WHAT TODAY'S PLAN RESTS ON\n\n${lines(older.filter(cites)).join("\n") || "Nothing."}`,
+    `# THEIR ANSWERS, AND WHAT IS STILL UNANSWERED\n\n${lines(older.filter((e) => !cites(e) && /^(answer|sent):/.test(e.id))).join("\n") || "Nothing more."}`,
   ].join("\n\n");
 }
 
@@ -197,9 +192,10 @@ function heartbeatKnown(s: SessionInput, folder: Folder): string {
 
 function inputFor(s: SessionInput, folder: Folder): string {
   const now = `# NOW\n\n${[s.first, ...s.standing].join("\n")}`;
+  const plan = folder.files.get("today.md") ?? "";
   const known =
-    (s.kind === "actions" || s.kind === "quick") && s.seen.size > 0
-      ? actionsKnown(s, folder)
+    (s.kind === "actions" || s.kind === "quick") && (s.seen.size > 0 || plan)
+      ? actionsKnown(s, plan)
       : s.seen.size === 0
         ? `# WHAT YOU KNOW\n\n${s.kind !== "actions" ? "This is your first time with this person, so all of it is new.\n\n" : ""}${section("About them", lines(s.entries))}\n\n${section("Around them", lines(s.around))}`
         : heartbeatKnown(s, folder);

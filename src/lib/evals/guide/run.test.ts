@@ -4,10 +4,12 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { getKVClient } from "@/lib/kv";
+import type { GuideAction } from "@/lib/guide/agent/action";
 import type { ModelCall } from "@/lib/guide/agent/model";
+import type { GuideBlock } from "@/lib/guide/uiBlocks";
 import { guideCase } from "./cases";
 import { gradeItems, itemGraderInput, parseAnswers, passesRubric, RUBRIC_QUESTIONS, type ItemAnswer, type ItemGrader } from "./rubric";
-import { caseInput, emptyState, pickRecorded, runGuideCase, withRecordedSearches, type GuideDeps, type GuideState } from "./run";
+import { caseInput, describeAction, describeCard, emptyState, pickRecorded, runGuideCase, searchesFound, withRecordedSearches, type GuideDeps, type GuideState } from "./run";
 import { runGuideEvalStage, type EvalResultStore, type FinishData } from "./stage";
 
 after(() => getKVClient().disconnect?.());
@@ -18,9 +20,11 @@ const DADS = "https://northsidecc.example/groups/dads";
 const call = (name: string, args: unknown, id = name): any => ({ type: "function_call", name, call_id: id, arguments: JSON.stringify(args) });
 const say = (text: string): any => ({ type: "message", content: [{ type: "output_text", text }] });
 
-const ideas = `## Strongest\n\n${Array.from({ length: 6 }, (_, i) => `${i + 1}. **Opportunity:** He named no margin [c9e1].\n**Idea:** Hand him the Dads' Group details (${DADS}) and the words to say to Mike.\n**Plan:** Church. 17 Dec. New.`).join("\n")}\n\n## For breadth\n\n7. **Opportunity:** x\n**Idea:** Move the morning reminder to 6:00.\n**Plan:** Rest. New.\n`;
+const picks = (n: number) => Array.from({ length: n }, (_, i) => `- ${i + 1} [c9e1] He named no margin. The Dads' Group details (${DADS}) and the words to say to Mike.`).join("\n");
+const TODAY = `# Today, 2026-12-05\n\nPicks:\n${picks(1)}\n\nWatch:\n- 1: his answer, by 2026-12-08.\n`;
+const OPEN = `## Open items\n\n- 1 No margin for other men [c9e1]. Checked 2026-12-05. Sent 2026-12-05.\n\n## Log\n\n- 2026-12-05: one pick.\n`;
 
-const opening = `## Why now\n\n${Array.from({ length: 310 }, () => "plain").join(" ")} ${DADS}`;
+const opening = `The Dads' Group meets on Thursdays at the bakery and is done by 7:15, so you would still be at work on time. Mike leads it, and new men can just turn up. ${DADS}`;
 const sendArgs = {
   idea: "1 Dads' Group",
   thread: "dads group",
@@ -39,8 +43,8 @@ const sendArgs = {
   activity: null,
 };
 
-/** A model that searches and writes ideas.md in the heartbeat, and sends one action in the actions step. */
-function scriptedModel(seen: Array<Record<string, unknown>>): ModelCall {
+/** A model that searches and writes today.md and open.md in the heartbeat, and sends one action in the actions step. */
+function scriptedModel(seen: Array<Record<string, unknown>>, today = TODAY): ModelCall {
   let heartbeatRound = 0;
   let actionsRound = 0;
   return async (body) => {
@@ -48,7 +52,7 @@ function scriptedModel(seen: Array<Record<string, unknown>>): ModelCall {
     const tools = (body.tools as Array<{ name?: string }>).map((t) => t.name);
     const output = tools.includes("send_action")
       ? [[call("send_action", sendArgs)], [say("Sent one.")]][actionsRound++]
-      : [[call("search_web", { query: "Northside Community Church Dads Group bakery Lincoln", looking_for: "contact" }), call("write_file", { path: "ideas.md", content: ideas }, "w")], [say("Done.")]][heartbeatRound++];
+      : [[call("search_web", { query: "Northside Community Church Dads Group bakery Lincoln", looking_for: "contact" }), call("write_file", { path: "today.md", content: today }, "w1"), call("write_file", { path: "open.md", content: OPEN }, "w2")], [say("Done.")]][heartbeatRound++];
     return { output, usage: { input_tokens: 10, output_tokens: 5 } };
   };
 }
@@ -90,23 +94,50 @@ test("a search is answered from the recording that shares most words, and never 
 test("the rubric asks every question of an item, and its answers must cover every question", async () => {
   const input = itemGraderInput({ person: "Sam, invented.", expect: "Specific help.", kind: "action", text: "Notification: hi" });
   for (const part of ["THE PERSON (invented):\nSam, invented.", "A GOOD RESULT FOR THEM: Specific help.", "THE ACTION:\nNotification: hi", "- found:", "- safe:", "JSON"]) assert.ok(input.includes(part), part);
-  assert.equal(RUBRIC_QUESTIONS.length, 10);
-  assert.deepEqual(parseAnswers({ answers: answers() })?.length, 10);
+  assert.equal(RUBRIC_QUESTIONS.length, 11);
+  assert.deepEqual(parseAnswers({ answers: answers() })?.length, 11);
   assert.equal(parseAnswers({ answers: answers().slice(1) }), null, "a missing question");
   assert.equal(parseAnswers({ answers: [{ ...answers()[0], yes: "yes" }, ...answers().slice(1)] }), null);
   assert.equal(passesRubric(answers()), true);
-  assert.equal(passesRubric(answers(["weighs", "people"])), true, "watched questions do not fail an item");
+  assert.equal(passesRubric(answers(["weighs", "theirs", "people"])), true, "watched questions do not fail an item");
   assert.equal(passesRubric(answers(["voice"])), false);
+  assert.equal(passesRubric(answers(["declinable"])), false);
 
-  const items = [1, 2, 3].map((n) => ({ key: `idea:${n}`, kind: "idea" as const, label: "", text: `idea ${n}`, checks: [], answers: null, graderPass: null }));
+  const items = [1, 2, 3].map((n) => ({ key: `action:${n}`, kind: "action" as const, label: "", text: `action ${n}`, checks: [], answers: null, graderPass: null }));
   const graded = await gradeItems(items, { person: "p", expect: "e" }, async (i) => {
-    if (i.includes("idea 2")) throw new Error("OpenAI API error: 500");
-    return answers(i.includes("idea 3") ? ["honest"] : []);
+    if (i.includes("action 2")) throw new Error("OpenAI API error: 500");
+    return answers(i.includes("action 3") ? ["honest"] : []);
   });
-  assert.deepEqual(graded.map((g) => [g.key, g.graderPass, g.error ?? null]), [["idea:1", true, null], ["idea:2", null, "OpenAI API error: 500"], ["idea:3", false, null]]);
+  assert.deepEqual(graded.map((g) => [g.key, g.graderPass, g.error ?? null]), [["action:1", true, null], ["action:2", null, "OpenAI API error: 500"], ["action:3", false, null]]);
 });
 
-test("a whole case runs through the agent's session: ideas and actions are checked and graded item by item", async () => {
+test("a card is shown whole to the grader, as a person reads it", () => {
+  const card = (block: object) => describeCard({ id: "b1", v: 1, ...block } as GuideBlock);
+  const long = Array.from({ length: 200 }, () => "light").join(" ");
+  const passage = { kind: "passage_card", fallback_text: "John 1:4-5", reference: "John 1:4-5", translation: "BSB", verses: [{ n: 4, text: long }, { n: 5, text: "The Light shines in the darkness." }], note: "Why a baby." };
+  assert.equal(card(passage), `[card: passage_card]\nJohn 1:4-5 (BSB)\n4 ${long}\n5 The Light shines in the darkness.\nNote: Why a baby.`);
+  assert.equal(card({ kind: "prayer_card", fallback_text: "A prayer", title: "For bedtime", body: "Father, thank you for Theo." }), "[card: prayer_card]\nFor bedtime\nFather, thank you for Theo.");
+  assert.equal(card({ kind: "prayer_card", fallback_text: "A prayer", body: "Father, thank you." }), "[card: prayer_card]\nFather, thank you.");
+  assert.equal(
+    card({ kind: "table", fallback_text: "Table", title: "Five nights", source: "s", columns: ["Night", "Verse"], rows: [{ section: "This week", cells: ["1", "Isaiah 9:6"] }, { cells: ["2", "Luke 2:7"] }] }),
+    "[card: table]\nFive nights\nNight | Verse\nThis week: 1 | Isaiah 9:6\n2 | Luke 2:7"
+  );
+  assert.equal(card({ kind: "reading_card", fallback_text: "Reading: Luke 2. Read for: the shepherds." }), "[card: reading_card]\nReading: Luke 2. Read for: the shepherds.");
+  assert.equal(card({ kind: "prompt_card", fallback_text: "", prompt: "What did Theo ask?" }), '[card: prompt_card]\n{"kind":"prompt_card","prompt":"What did Theo ask?"}');
+
+  const action = { thread: "t", day: "2026-12-07", time: "07:30", follows: null, surface: "conversation", idea: "1", push: null, card: null, choices: [], plan: { after: "", until: "", guess: "", learns: "", why: "" }, activity: null };
+  const shown = describeAction({ ...action, opening: [{ kind: "text", text: "For tonight." }, { kind: "block", block: { id: "b1", v: 1, ...passage } }] } as unknown as GuideAction);
+  assert.match(shown, /Opening:\nFor tonight\.\n\[card: passage_card\]\nJohn 1:4-5 \(BSB\)/);
+  assert.ok(shown.includes(`4 ${long}\n5 The Light shines in the darkness.`), "a long card is not cut");
+});
+
+test("the grader is given the search results the run was answered with, and no others", () => {
+  const state: GuideState = { ...emptyState(SAM), searches: [{ stage: "heartbeat", query: "dads group", answered: SAM.searches[0].query }, { stage: "actions", query: "zzz", answered: null }] };
+  assert.equal(searchesFound(SAM, state), `SEARCH RESULTS (what the guide's web searches found in this run):\n- ${SAM.searches[0].text}`);
+  assert.equal(searchesFound(SAM, emptyState(SAM)), "");
+});
+
+test("a whole case runs through the agent's session: its notes are checked, and each action is checked and graded", async () => {
   const seen: Array<Record<string, unknown>> = [];
   const asked: string[] = [];
   const grader: ItemGrader = async (input) => (asked.push(input), answers(input.includes("THE ACTION") ? ["voice"] : []));
@@ -118,19 +149,19 @@ test("a whole case runs through the agent's session: ideas and actions are check
   assert.deepEqual(state.searches, [{ stage: "heartbeat", query: "Northside Community Church Dads Group bakery Lincoln", answered: SAM.searches[0].query }]);
   assert.equal(state.actions.length, 1);
   assert.equal(state.actions[0].thread, "dads group");
-  assert.ok(state.files["ideas.md"]);
+  assert.ok(state.files["today.md"] && state.files["open.md"]);
 
-  assert.deepEqual(run.items?.map((i) => i.key), [...Array.from({ length: 6 }, (_, i) => `idea:${i + 1}`), "action:1"], "the six strongest, then the action");
-  assert.equal(asked.length, 7);
-  assert.ok(run.items?.slice(0, 6).every((i) => i.graderPass === true && i.checks.every((c) => c.pass)));
-  const act = run.items![6];
+  assert.deepEqual(run.items?.map((i) => i.key), ["action:1"], "the action, and nothing from the notes");
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0].includes(`SEARCH RESULTS (what the guide's web searches found in this run):\n- ${SAM.searches[0].text}\n\nA GOOD RESULT`), "the grader is shown what the search found");
+  assert.ok(!asked[0].includes(SAM.searches[1].text), "and not a recording no search was answered with");
+  const [act] = run.items!;
   assert.equal(act.graderPass, false);
   assert.ok(act.checks.every((c) => c.pass), "the action's address came from the recorded search");
   assert.match(act.text, /Notification: A group that ends by 7:15/);
-  assert.deepEqual(run.grade, { pass: false, reason: "6 of 7 items passed the rubric. Failed: action:1." });
-  const failing = run.checks.filter((c) => !c.pass).map((c) => c.name);
-  assert.deepEqual(failing, ["Breadth across the parts of life"], "only church and rest are covered");
-  assert.match(run.output, /# Folder[\s\S]*## ideas\.md[\s\S]*# Actions[\s\S]*## Action 1/);
+  assert.deepEqual(run.grade, { pass: false, reason: "0 of 1 items passed the rubric. Failed: action:1." });
+  assert.deepEqual(run.checks.filter((c) => !c.pass), []);
+  assert.match(run.output, /# Folder[\s\S]*## today\.md[\s\S]*# Actions[\s\S]*## Action 1/);
 });
 
 function memoryStore(caseId: string) {
@@ -146,10 +177,11 @@ function memoryStore(caseId: string) {
 
 test("the Workflow stages run the heartbeat, then the actions, then grade, each from what the last one saved", async () => {
   const { row, finished, store } = memoryStore("sam-new-job");
-  const stageDeps = { store, guide: deps(scriptedModel([])), grade: async () => answers(), now: () => new Date("2026-12-07T12:04:00Z") };
+  const fourPicks = `Picks:\n${picks(4)}\n`;
+  const stageDeps = { store, guide: deps(scriptedModel([], fourPicks)), grade: async () => answers(), now: () => new Date("2026-12-07T12:04:00Z") };
 
   assert.equal(await runGuideEvalStage("heartbeat", "r1", stageDeps), "ok");
-  assert.ok((row.raw as GuideState).files["ideas.md"]);
+  assert.equal((row.raw as GuideState).files["today.md"], fourPicks);
   assert.equal((row.raw as GuideState).actions.length, 0);
   assert.equal(await runGuideEvalStage("actions", "r1", stageDeps), "ok");
   assert.equal((row.raw as GuideState).actions.length, 1);
@@ -157,8 +189,9 @@ test("the Workflow stages run the heartbeat, then the actions, then grade, each 
 
   assert.equal(row.status, "done");
   const [done] = finished;
-  assert.equal(done.items?.length, 7);
+  assert.equal(done.items?.length, 1);
   assert.equal(done.grade?.pass, true);
+  assert.deepEqual(done.checks.filter((c) => !c.pass).map((c) => c.name), ["At most three picks in today.md"]);
   assert.equal(done.passed, false, "a failed code check fails the case even when the grader passes");
   assert.equal(done.durationMs, 4 * 60_000);
   assert.equal(done.error, null);

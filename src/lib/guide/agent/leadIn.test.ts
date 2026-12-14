@@ -86,7 +86,7 @@ const input = (model: ModelCall, over: Partial<Parameters<typeof writeLeadIns>[0
   first: "Today is Monday 7 December 2026, 10:00 in the morning. The person's first name is Ruth.",
   standing: ["[preferences:me] Reads in the morning."],
   entries: ENTRIES,
-  files: { "who.md": "Ruth reads early.", "direction.md": "Toward trust.", "ideas.md": "1. SECRET IDEA", "tries.md": "SECRET TRIES" },
+  files: { "memory.md": "Ruth reads early. Toward trust.", "open.md": "1. SECRET ITEM", "today.md": "SECRET PLAN" },
   planned: [],
   goals: GOALS,
   passagesRead: ["JHN:6"],

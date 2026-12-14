@@ -14,7 +14,7 @@ export const newFolder = (files: Record<string, string>): Folder => ({ files: ne
 
 /** Writes one file whole, or says why not. Empty content deletes it. */
 export function writeFile(folder: Folder, path: string, content: string): string | null {
-  if (!FILE_PATH.test(path)) return 'Not written. A file is named like "who.md" or "decisions/work.md".';
+  if (!FILE_PATH.test(path)) return 'Not written. A file is named like "memory.md" or "decisions/work.md".';
   const text = content.trim() ? `${content.trim()}\n` : "";
   if (text.length > MAX_FILE_CHARS) return `Not written. A file holds at most ${MAX_FILE_CHARS} characters and this one has ${text.length}. Prune it and send it again.`;
   const others = [...folder.files].filter(([name]) => name !== path);
@@ -29,7 +29,7 @@ export function writeFile(folder: Folder, path: string, content: string): string
 
 /** Replaces the one place `old` occurs in a file with `next`, or appends `next` when `old` is empty; or says why not. */
 export function editFile(folder: Folder, path: string, old: string, next: string): string | null {
-  if (!FILE_PATH.test(path)) return 'Not written. A file is named like "who.md" or "decisions/work.md".';
+  if (!FILE_PATH.test(path)) return 'Not written. A file is named like "memory.md" or "decisions/work.md".';
   const body = folder.files.get(path) ?? "";
   if (!old) return writeFile(folder, path, body + next);
   if (!folder.files.has(path)) return `Not written. There is no ${path}. Create it with write_file, or append to it with empty old text.`;

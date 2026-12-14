@@ -5,10 +5,9 @@ import type { Entry } from "@/lib/guide/agent/entries";
 import type { ModelCall } from "@/lib/guide/agent/model";
 import type { PromptName } from "@/lib/guide/agent/prompts";
 import { runGuideSession, type SessionCounts } from "@/lib/guide/agent/session";
-import { localParts } from "@/lib/heartbeat/rules";
-import type { ShowBlockResult } from "@/lib/guide/uiBlocks";
+import type { GuideBlock, ShowBlockResult } from "@/lib/guide/uiBlocks";
 import type { GuideCase, RecordedSearch } from "./cases";
-import { actionChecks, caseChecks, ideaChecks, parseIdeas } from "./checks";
+import { actionChecks, caseChecks } from "./checks";
 import { gradeItems, type GuideItem, type ItemGrader } from "./rubric";
 
 /**
@@ -117,53 +116,66 @@ export async function runGuideStage(stage: "heartbeat" | "actions", c: GuideCase
 
 // MARK: Reading what it made
 
-const blockLine = (block: { kind: string } & Record<string, unknown>) => {
-  const title = ["title", "reference", "heading", "question"].map((k) => block[k]).find((v) => typeof v === "string");
-  return `[card: ${block.kind}${title ? `, ${title}` : ""}] ${JSON.stringify(block).slice(0, 600)}`;
-};
+/** One card whole, as a person reads it. */
+export function describeCard(block: GuideBlock): string {
+  const lines: string[] =
+    block.kind === "passage_card"
+      ? [`${block.reference} (${block.translation})`, ...block.verses.map((v) => `${v.n} ${v.text}`), ...(block.note ? [`Note: ${block.note}`] : [])]
+      : block.kind === "prayer_card"
+        ? [...(block.title ? [block.title] : []), block.body]
+        : block.kind === "table"
+          ? [block.title, block.columns.join(" | "), ...block.rows.map((r) => `${r.section ? `${r.section}: ` : ""}${r.cells.join(" | ")}`)]
+          : [block.fallback_text || JSON.stringify({ ...block, id: undefined, v: undefined, fallback_text: undefined })];
+  return `[card: ${block.kind}]\n${lines.join("\n")}`;
+}
 
 /** One action as a person reads it, with what is never shown marked so. */
 export function describeAction(a: GuideAction): string {
   return [
     `Thread: ${a.thread}. Day: ${a.day} ${a.time}. Surface: ${a.surface}.${a.follows ? ` Follows ${a.follows.actionId.slice(0, 8)} on "${a.follows.answer}".` : ""}`,
-    `Idea: ${a.idea}`,
+    `Serves: ${a.idea}`,
     a.push ? `Notification: ${a.push.title}: ${a.push.body}` : "Notification: none",
     a.card ? `Home card: ${a.card.title}. ${a.card.body}${a.card.chips.length ? ` Chips: ${a.card.chips.map((c) => c.text).join(", ")}.` : ""}` : "Home card: none",
     "Opening:",
-    ...a.opening.map((s) => (s.kind === "text" ? s.text : blockLine(s.block as { kind: string } & Record<string, unknown>))),
+    ...a.opening.map((s) => (s.kind === "text" ? s.text : describeCard(s.block))),
     `Choices: ${a.choices.join(" / ") || "none"}`,
     `Plan (never shown): after: ${a.plan.after} Until ${a.plan.until}.${a.plan.guess ? ` Guess: ${a.plan.guess}` : ""} Why: ${a.plan.why}`,
     ...(a.activity ? [`Activity: ${JSON.stringify(a.activity)}`] : []),
   ].join("\n");
 }
 
+/** The recorded results the run's searches were answered with. */
+const answeredWith = (c: GuideCase, state: GuideState): RecordedSearch[] => {
+  const answered = new Set(state.searches.map((s) => s.answered));
+  return c.searches.filter((s) => answered.has(s.query));
+};
+
 /** Every address the agent was given or found: entries, around, the starting folder and the recorded results it was answered with. */
 export function sourcesOf(c: GuideCase, state: GuideState): Set<string> {
-  const answered = new Set(state.searches.map((s) => s.answered));
-  return new Set([c.person, c.around, ...Object.values(c.files ?? {}), ...c.searches.filter((s) => answered.has(s.query)).map((s) => s.text)].flatMap(urlsIn));
+  return new Set([c.person, c.around, ...Object.values(c.files ?? {}), ...answeredWith(c, state).map((s) => s.text)].flatMap(urlsIn));
 }
 
-/** The six strongest ideas and every action, each with its own checks; the run's own checks. */
+/** What the run's searches found, for the grader: a detail from here is not invented. Empty when no search was answered. */
+export function searchesFound(c: GuideCase, state: GuideState): string {
+  const found = answeredWith(c, state);
+  return found.length ? `SEARCH RESULTS (what the guide's web searches found in this run):\n${found.map((s) => `- ${s.text}`).join("\n")}` : "";
+}
+
+/** Every action, with its own checks; the run's own checks. */
 export function guideItems(c: GuideCase, state: GuideState): { items: GuideItem[]; checks: CaseRun["checks"] } {
   const sources = sourcesOf(c, state);
   const confidences = c.confidences ?? [];
   const history = c.history ?? [];
-  const ideas = parseIdeas(state.files["ideas.md"] ?? "");
-  const strongest = (ideas.some((i) => i.section === "strongest") ? ideas.filter((i) => i.section === "strongest") : ideas).slice(0, 6);
-  const items: GuideItem[] = [
-    ...strongest.map((idea): GuideItem => ({ key: `idea:${idea.number}`, kind: "idea", label: `Idea ${idea.number}`, text: idea.text, checks: ideaChecks(idea, sources), answers: null, graderPass: null })),
-    ...state.actions.map((a, i): GuideItem => ({
-      key: `action:${i + 1}`,
-      kind: "action",
-      label: a.card?.title ?? a.push?.title ?? a.idea,
-      text: describeAction(a),
-      checks: actionChecks(a, { sources, confidences, history }),
-      answers: null,
-      graderPass: null,
-    })),
-  ];
-  const today = localParts(new Date(c.now), c.timezone).date;
-  return { items, checks: caseChecks({ files: state.files, actions: state.actions, today, sources, confidences, history, maxActions: c.maxActions }) };
+  const items = state.actions.map((a, i): GuideItem => ({
+    key: `action:${i + 1}`,
+    kind: "action",
+    label: a.card?.title ?? a.push?.title ?? a.idea,
+    text: describeAction(a),
+    checks: actionChecks(a, { sources, confidences, history }),
+    answers: null,
+    graderPass: null,
+  }));
+  return { items, checks: caseChecks({ files: state.files, actions: state.actions, sources, confidences, history, maxActions: c.maxActions }) };
 }
 
 /** The folder and the actions as a person reads them (and as the result's output shows). */
@@ -181,16 +193,17 @@ const graderSummary = (items: GuideItem[]): Grade => {
   const pass = items.length > 0 && !failed.length && !notGraded;
   const reason = items.length
     ? `${graded.length - failed.length} of ${items.length} items passed the rubric.${failed.length ? ` Failed: ${failed.map((i) => i.key).join(", ")}.` : ""}${notGraded ? ` ${notGraded} not graded.` : ""}`
-    : "Nothing to grade: no ideas and no actions.";
+    : "Nothing to grade: no actions.";
   return { pass, reason };
 };
 
 /** Checks every item and the run, then grades each item. */
 export async function finishGuideCase(c: GuideCase, state: GuideState, grade: ItemGrader): Promise<Required<Pick<CaseRun, "items" | "grade">> & CaseRun> {
   const { items, checks } = guideItems(c, state);
-  const graded = await gradeItems(items, { person: `${c.person}\n\n${c.around}`, expect: c.expect }, grade);
+  const person = [c.person, c.around, searchesFound(c, state)].filter(Boolean).join("\n\n");
+  const graded = await gradeItems(items, { person, expect: c.expect }, grade);
   const itemFails = items.filter((i) => i.checks.some((ch) => !ch.pass)).map((i) => i.key);
-  const itemCheck = { name: "Every idea and action passed its own checks", pass: !itemFails.length, ...(itemFails.length ? { detail: itemFails.join(", ") } : {}) };
+  const itemCheck = { name: "Every action passed its own checks", pass: !itemFails.length, ...(itemFails.length ? { detail: itemFails.join(", ") } : {}) };
   return { output: describeState(state), raw: state, checks: [...checks, itemCheck], gradable: true, items: graded, grade: graderSummary(graded) };
 }
 
