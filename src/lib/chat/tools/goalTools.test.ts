@@ -358,7 +358,7 @@ const changesOf = (r: { event?: unknown }) => (r.event as { changes: Record<stri
 
 test("status next to any other change is ignored, the other changes still apply, and the call is marked", () => {
   const renamed = runCurrent({ title: "Read Exodus slowly", status: "paused" });
-  assert.equal(renamed.output, '{"ok":true}');
+  assert.equal(reason(renamed), "status_not_applied");
   assert.deepEqual(changesOf(renamed), { title: "Read Exodus slowly" });
   assert.equal(renamed.statusIgnored, true);
 
@@ -385,6 +385,30 @@ test("status next to any other change is ignored, the other changes still apply,
     reading: { books: ["exo"], endDate: "2027-01-31", chaptersPerDay: 2, unit: "chapter", period: "day", order: "in_order" },
   });
   assert.deepEqual(changesOf(planEcho), { status: "paused" });
+});
+
+test("a mixed completion cannot claim success, and an authorized retry frees exactly one slot", () => {
+  const runner = createGoalToolRunner({
+    goals: [goal("john", "Read John"), goal("acts", "Read Acts"), goal("pray", "Pray daily")],
+    today,
+  });
+  const call = (name: string, args: object) => runner({ callId: "c", name, argumentsJson: JSON.stringify(args) });
+  const complete = { goalId: "john", status: "completed" };
+  const replacement = { ...newGoal, title: "Memorize Psalm 16:8–11", shape: "learn" };
+  const mixed = call("update_goal", { ...complete, workingNotes: "Finished John today" });
+  const output = JSON.parse(mixed.output);
+  assert.equal(output.ok, false);
+  assert.equal(output.reason, "status_not_applied");
+  assert.equal(output.skippedStatus, "completed");
+  assert.match(output.instruction, /only if the user explicitly/i);
+  assert.deepEqual(changesOf(mixed), { workingNotes: "Finished John today" });
+  assert.equal(reason(call("set_goal", replacement)), "goal_limit_reached");
+
+  assert.deepEqual(changesOf(call("update_goal", complete)), { status: "completed" });
+  assert.equal(call("set_goal", replacement).event?.action, "create");
+  assert.equal(reason(call("set_goal", replacement)), "already_a_goal");
+  call("update_goal", complete);
+  assert.equal(reason(call("set_goal", newGoal)), "goal_limit_reached");
 });
 
 test("status alone is applied as before, and a call without status is not marked", () => {

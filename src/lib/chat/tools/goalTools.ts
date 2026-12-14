@@ -294,7 +294,19 @@ export function createGoalToolRunner(args: {
       if (own) own.title = title;
     }
 
-    if (statusIgnored) return { ...accept({ action: "update", goalId: input.goalId, changes }), statusIgnored: true };
+    if (statusIgnored) {
+      // The app gets the safe edits, but the model must know the goal is still active.
+      return {
+        event: { action: "update", goalId: input.goalId, changes },
+        statusIgnored: true,
+        output: JSON.stringify({
+          ok: false,
+          reason: "status_not_applied",
+          skippedStatus: input.status,
+          instruction: "Other edits were accepted. The goal is still active. Only if the user explicitly requested or confirmed this status, retry update_goal with just goalId and status before creating a replacement. Otherwise leave the status alone.",
+        }),
+      };
+    }
     // A goal paused, let go or finished here makes room for a new one in the same reply.
     if (status && !freed.has(input.goalId)) {
       freed.add(input.goalId);

@@ -167,6 +167,9 @@ const buildGeneralThreadSection = (thread: GeneralThread): string =>
   ].join("\n");
 export type GoalSetup = z.infer<typeof goalSetupSchema>;
 
+/** Empty history can also mean the reader opened chat by asking a question. */
+export const BIBLE_CHAT_START_MESSAGE = "BIBLE_CHAT_START";
+
 /** Sent by the app as the first message of a new goal thread; the Guide then opens the thread. */
 export const GOAL_THREAD_START_MESSAGE = "GOAL_THREAD_START";
 
@@ -719,7 +722,7 @@ export function buildChatContextBundle(args: {
     verseText: args.verseText,
   });
 
-  const isBibleReaderStart = args.entrypoint === "bible_reader" && args.mode === "bible" && args.isNewConversation;
+  const isBibleReaderStart = args.entrypoint === "bible_reader" && args.mode === "bible" && args.message === BIBLE_CHAT_START_MESSAGE;
   const startAddendum = isBibleReaderStart
     ? args.selectionState === "selected"
       ? buildBibleReaderSelectedStartSystemAddendum()

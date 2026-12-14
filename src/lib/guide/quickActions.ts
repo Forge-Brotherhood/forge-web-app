@@ -39,6 +39,12 @@ const rawAction = z.object({
   label: z.string(),
 });
 
+/** Only a request for the whole passage can safely fall back to all its known locations. */
+export function asksForSelectionMap(message: string, reference: string): boolean {
+  return message === toolPrompt("map_card", "", reference) ||
+    /^(?:please )?(?:show(?: me)? (?:these|those) places on a map|map (?:these|those) places)[.!?]?$/i.test(message);
+}
+
 /** What a tool sends to the guide when tapped, built here so the model writes only labels. */
 function toolPrompt(tool: QuickActionTool, label: string, reference: string): string {
   const detail = label.includes(":") ? label.slice(label.indexOf(":") + 1).trim() : "";
