@@ -141,12 +141,6 @@ export const briefSchema = z
       depth: z.string().max(40).optional(),
       experience: z.string().max(40).optional(),
       studyIntent: z.array(z.string().max(40)).max(8).optional(),
-      /** anxious, grieving, discerning, thankful, lonely, struggling or seeking_discipline. */
-      season: z.string().max(40).optional(),
-      seasonNote: z.string().max(200).optional(),
-      carrying: z.string().max(300).optional(),
-      hoping: z.string().max(300).optional(),
-      busyDays: z.array(z.enum(WEEKDAYS)).max(7).optional(),
       /** The time of day they like to be reached, HH:mm. */
       preferredTime: clock.optional(),
       timezone: timeZone,

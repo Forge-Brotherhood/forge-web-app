@@ -87,15 +87,7 @@ export function renderEntries(records: SharedRecord[], now: Date, timezone: stri
     if (record.type === "church") {
       const church = value.church ?? {};
       if (church.city && !church.keepPrivate) town = flat(church.city);
-    } else if (record.type === "season") add(`[season:${tag}] Since ${from}: ${flat(value.season).replace(/_/g, " ")}.${value.note ? ` Note: "${flat(value.note)}"` : ""}`);
-    else if (record.type === "weekly_intention") {
-      const words = [value.carrying && `carrying "${flat(value.carrying)}"`, value.hoping && `hoping "${flat(value.hoping)}"`].filter(Boolean);
-      if (words.length) add(`[carrying:${tag}] This week, in their words: ${words.join("; ")}.`);
-    } else if (record.type === "schedule") {
-      const words = [value.busyDays?.length && `Busy days: ${value.busyDays.join(", ")}`, value.preferredTime && `Preferred time: ${value.preferredTime}`].filter(Boolean);
-      if (words.length) add(`[schedule:${tag}] ${words.join(". ")}.`);
-    } else if (record.type === "prayer_topic" && value.topic) add(`[prayer:${tag}] Since ${from}: praying about "${flat(value.topic)}".`);
-    else if (record.type === "goal" && value.goal) add(`[intent:${tag}] Since ${from}: said they want "${flat(value.goal)}".`);
+    } else if (record.type === "goal" && value.goal) add(`[intent:${tag}] Since ${from}: said they want "${flat(value.goal)}".`);
   }
 
   const goals = new Map<string, any>();

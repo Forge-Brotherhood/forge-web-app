@@ -147,7 +147,7 @@ export const buildContextToolsForUser = (): ResponsesTool[] => [
     type: "function",
     name: "get_life_context",
     description:
-      "Get the user's current life context: their season of life, what they're carrying this week, what they're hoping for, prayer topics, and goals. Use this to personalize your responses based on what they've shared about their life.",
+      "Get the user's home church as their own record holds it: whether they have one, its name and city, and how they are involved.",
     parameters: {
       type: "object",
       additionalProperties: false,

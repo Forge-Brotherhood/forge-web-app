@@ -111,7 +111,7 @@ const TOPIC_PASSAGES: Record<Topic, string[]> = {
 
 export type LifeContextSnippetSource = {
   id: string;
-  type: string; // weekly_intention | prayer_topic | season | schedule | goal | ...
+  type: string; // goal | ...
   created_at_utc: string;
   snippet: string;
 };
@@ -144,13 +144,7 @@ const daysSince = (now: Date, tsUtc: string): number => {
   return Math.max(0, Math.floor((now.getTime() - t.getTime()) / 86400000));
 };
 
-const sourceBoost = (sourceType: string): number => {
-  if (sourceType === "weekly_intention") return 2;
-  if (sourceType === "prayer_topic") return 1;
-  if (sourceType === "goal" || sourceType === "season") return 0.5;
-  if (sourceType === "schedule") return 0.5;
-  return 0;
-};
+const sourceBoost = (sourceType: string): number => (sourceType === "goal" ? 0.5 : 0);
 
 const recencyBoost = (days: number): number => (days < 7 ? 0.5 : 0);
 

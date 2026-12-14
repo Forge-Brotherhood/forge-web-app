@@ -110,6 +110,18 @@ test("a heartbeat saves its files and what it saw in one call, zeroes the keys, 
   assert.ok(!readable(status) && !h.logs.some(readable), "nothing readable logged");
 });
 
+test("a file the person saved from the phone during the step keeps their version; the step's other writes are saved", async () => {
+  let reads = 0;
+  const edited: SharedRecord = { collection: "guide_file", id: "ideas.md", value: { path: "ideas.md", content: "Their words." }, updatedAt: new Date(NOW.getTime() + 60_000) };
+  const h = harness(
+    "full",
+    scripted([[call("write_file", { path: "ideas.md", content: "The guide's words." }), call("write_file", { path: "who.md", content: "Who." })], [say("Done.")]]),
+    { listShared: async () => ({ records: reads++ === 0 ? records : [...records.filter((r) => r.id !== "ideas.md"), edited], skipped: 0 }) },
+  );
+  assert.equal(await runGuideStep("heartbeat", "run-1", h.deps), "ok");
+  assert.deepEqual(h.saves[0].map((w) => `${w.collection}/${w.id}`), ["guide_file/who.md", "guide_state/seen"]);
+});
+
 test("the actions step saves its actions with the folder in one call and schedules sealed pushes", async () => {
   const h = harness("full", scripted([[call("send_action", sendArgs, "a"), call("write_file", { path: "tries.md", content: "sent" }, "w")], [say("done")]]));
   assert.equal(await runGuideStep("actions", "run-1", h.deps), "ok");

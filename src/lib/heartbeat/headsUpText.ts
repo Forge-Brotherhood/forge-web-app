@@ -107,11 +107,8 @@ const privateText = (brief: Brief): string => {
     ...(g.recentWork?.journal ?? []).flatMap((j) => [j.title, j.excerpt]),
     ...(g.recentWork?.reflections ?? []).map((r) => r.text),
   ];
-  const { person, pulse } = brief;
+  const { pulse } = brief;
   return [
-    person.seasonNote,
-    person.carrying,
-    person.hoping,
     ...pulse.conversations.flatMap((c) => [c.summary, ...c.concerns]),
     ...brief.wishes,
     ...brief.goals.flatMap(goalText),

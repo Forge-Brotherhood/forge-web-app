@@ -146,14 +146,18 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
     const now = deps.now();
     const { records, skipped } = await deps.listShared(run.userId, keys.shared, READ_COLLECTIONS);
     const files: Record<string, string> = {};
+    // When each file was last saved, so a file the person changes during the step keeps their version.
+    const stamps = new Map<string, number>();
     let seen: Set<string> | null = null;
     // The local day this kind of step last saved what it had seen: the last heartbeat, or the last time the actions step chose.
     let seenOn: string | null = null;
     const stored: GuideAction[] = [];
     for (const r of records) {
       const value = r.value as any;
-      if (r.collection === "guide_file" && typeof value?.content === "string") files[r.id] = value.content;
-      else if (r.collection === "guide_state" && r.id === seenId(kind) && Array.isArray(value?.seen)) {
+      if (r.collection === "guide_file" && typeof value?.content === "string") {
+        files[r.id] = value.content;
+        stamps.set(r.id, r.updatedAt.getTime());
+      } else if (r.collection === "guide_state" && r.id === seenId(kind) && Array.isArray(value?.seen)) {
         seen = new Set(value.seen.filter((id: unknown) => typeof id === "string"));
         seenOn = typeof value.updatedAt === "string" ? localParts(new Date(value.updatedAt), run.timezone).date : null;
       }
@@ -261,8 +265,15 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       .filter((a) => a.push)
       // The notification sent at once also names what reached Home with it, so the phone's icon counts them.
       .map((a) => sealSend(a, a.id === result.atOnce?.actionId && result.atOnce.also.length ? { also: result.atOnce.also } : {}));
+    // The person's edit wins: a file they saved from the phone while the step ran is left as they wrote it.
+    let fileWrites = folderWrites(result.folder, now);
+    if (fileWrites.length) {
+      const latest = await deps.listShared(run.userId, keys.shared, ["guide_file"]);
+      const changed = new Set(latest.records.filter((r) => r.collection === "guide_file" && r.updatedAt.getTime() !== stamps.get(r.id)).map((r) => r.id));
+      fileWrites = fileWrites.filter((w) => !changed.has(w.id));
+    }
     const writes = [
-      ...folderWrites(result.folder, now),
+      ...fileWrites,
       { collection: "guide_state", id: seenId(kind), value: { seen: result.seen, updatedAt: now.toISOString() } },
       ...result.actions.map((a) => ({ collection: "guide_action", id: a.id, value: a })),
     ];

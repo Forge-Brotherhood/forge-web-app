@@ -79,16 +79,16 @@ test("the first line: the day and time in their zone, their town and their name"
 test("standing facts have no window and no id; expired life context and memory are skipped", () => {
   assert.deepEqual(out.standing, [
     "[preferences:me] Explanation style: plain. Experience: new. Study intent: habit, questions.",
-    "[season:season1] Since 1 Nov: new job. Note: \"busy weeks\"",
-    "[carrying:intentx] This week, in their words: carrying \"a move\"; hoping \"quiet\".",
-    "[schedule:sched1] Busy days: Mon. Preferred time: morning.",
-    "[prayer:prayer1] Since 20 Nov: praying about \"a friend's health\".",
     "[intent:lcgoal1] Since 20 Nov: said they want \"read more\".",
     "[goal:goal1] Goal since 1 Nov: \"Read John\", daily. Reason they gave: \"to know Jesus\". Status: active. Where it stands, in your words: \"steady\"",
     "[memory:mem1] Remembered 1 Sept: Likes long walks.",
   ]);
   assert.ok(!all.includes("EXPIRED-PRAYER") && !all.includes("EXPIRED-MEMORY"));
   assert.ok(!all.includes("DECLINED-GOAL"));
+});
+
+test("season, week, schedule and prayer topic records left from the old app are not shown to the guide", () => {
+  for (const word of ["new job", "a move", "Busy days", "a friend's health"]) assert.ok(!all.includes(word), word);
 });
 
 test("dated entries: the last 14 days by the record's own dates, oldest first, in their zone, with ids", () => {

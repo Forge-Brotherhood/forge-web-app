@@ -82,9 +82,7 @@ test("a hard season is read from the person's own words, not from Scripture talk
   const base = fixture("finish-due").brief;
   assert.equal(isCareMode(base), false);
   assert.equal(isCareMode(fixture("grieving").brief), true);
-  assert.equal(isCareMode({ ...base, person: { ...base.person, season: "grieving" } }), true);
-  assert.equal(isCareMode({ ...base, person: { ...base.person, season: "anxious" } }), false);
-  assert.equal(isCareMode({ ...base, person: { ...base.person, carrying: "My mom was just diagnosed with cancer" } }), true);
+  assert.equal(isCareMode({ ...base, pulse: { ...base.pulse, conversations: [{ at: at(-1), summary: "Talked about his mother.", concerns: ["My mom was just diagnosed with cancer"] }] } }), true);
   const scripture = { ...base, pulse: { ...base.pulse, conversations: [{ at: at(-1), summary: "Talked about the death and resurrection of Christ.", concerns: [] }] } };
   assert.equal(isCareMode(scripture), false);
 });
