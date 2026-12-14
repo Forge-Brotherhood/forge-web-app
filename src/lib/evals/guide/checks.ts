@@ -119,9 +119,12 @@ export const PARTS_OF_LIFE: Record<string, RegExp> = {
   town: /town|neighbo|community|city/i,
   season: /season|advent|christmas|calendar|holiday|new year/i,
 };
-/** Parts of life ideas.md must cover. Not every part fits every person (a single man has no marriage to serve), so most, not all. */
-export const MIN_PARTS = 8;
-export const MIN_STRONGEST = 12;
+/**
+ * Parts of life ideas.md must cover. Not every part fits every person (a single man has no marriage to serve), and about
+ * twelve ideas, several of them on what weighs most, cannot reach every part, so half.
+ */
+export const MIN_PARTS = 6;
+export const MIN_STRONGEST = 6;
 
 /** The part of life a Plan line names first, before its first full stop. */
 export const partsOf = (plan: string): string[] => {
@@ -129,7 +132,7 @@ export const partsOf = (plan: string): string[] => {
   return Object.entries(PARTS_OF_LIFE).filter(([, re]) => re.test(head)).map(([part]) => part);
 };
 
-/** ideas.md in the Opportunity / Idea / Plan shape, with twelve or more strongest and breadth across life. */
+/** ideas.md in the Opportunity / Idea / Plan shape, with six or more strongest and breadth across life. */
 export function ideasShapeChecks(markdown: string | undefined): EvalCheck[] {
   if (!markdown?.trim()) return [{ name: "ideas.md is written", pass: false, detail: "There is no ideas.md." }];
   const ideas = parseIdeas(markdown);

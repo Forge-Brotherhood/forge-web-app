@@ -4,14 +4,14 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { getKVClient } from "@/lib/kv";
-import { MAX_FILE_CHARS, MAX_FILES } from "./config";
+import { MAX_FILE_CHARS, MAX_FILES, costCents } from "./config";
 import { newFolder, writeFile } from "./folder";
 import { runAgentLoop } from "./loop";
 import { GUIDE_SOUL } from "@/lib/guide/soul";
 import { GuideModelError, type ModelCall, type ModelResponse } from "./model";
 import { guidePrompt } from "./prompts";
 import { namesOf, refuseQuery } from "./search";
-import { runGuideSession, type SessionInput } from "./session";
+import { runGuideSession, strongestIdeas, type SessionInput } from "./session";
 
 after(() => getKVClient().disconnect?.());
 
@@ -63,14 +63,23 @@ test("on a model that takes them, the instructions lead the input and the first 
   const requests: any[] = [];
   const model: ModelCall = async (body) => (
     requests.push(body),
-    { output: [say("Done.")], usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 800 }, output_tokens: 50, output_tokens_details: { reasoning_tokens: 30 } } }
+    { output: [say("Done.")], usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 800, cache_write_tokens: 150 }, output_tokens: 50, output_tokens_details: { reasoning_tokens: 30 } } }
   );
-  const result = await runAgentLoop({ callModel: model, model: "gpt-6.2-sol", effort: "e", instructions: "be good", input: "first", tools: [], handle: async () => "ok" });
+  const result = await runAgentLoop({ callModel: model, model: "gpt-6.2-sol", effort: "e", instructions: "be good", input: "first", tools: [], handle: async () => "ok", cacheKey: "guide-run-1-actions" });
+  // No cache key there: the instructions are read from the cache whoever's run wrote them.
+  assert.equal("prompt_cache_key" in requests[0], false);
   // The instructions lead the input, where they are cached, and are not sent as the `instructions` field.
-  assert.deepEqual(requests[0].input[0], { role: "developer", content: "be good" });
+  assert.deepEqual(requests[0].input[0], { role: "developer", content: [{ type: "input_text", text: "be good", prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }] });
   assert.equal("instructions" in requests[0], false);
   assert.deepEqual(requests[0].input[1].content, [{ type: "input_text", text: "first", prompt_cache_breakpoint: { mode: "explicit", ttl: "30m" } }]);
-  assert.deepEqual(result.usage, { inputTokens: 1000, cachedTokens: 800, outputTokens: 50, reasoningTokens: 30 });
+  assert.deepEqual(result.usage, { inputTokens: 1000, cachedTokens: 800, cacheWriteTokens: 150, outputTokens: 50, reasoningTokens: 30 });
+});
+
+test("tokens written to the cache cost a quarter more than plain input", () => {
+  // A real first call: 6,800 in, none read from the cache, 6,797 written to it, 60 out.
+  const usage = { inputTokens: 6800, cachedTokens: 0, cacheWriteTokens: 6797, outputTokens: 60 };
+  assert.equal(costCents("gpt-6.2-sol", usage, 0), (6800 * 2 + 6797 * 2 * 0.25 + 60 * 10) / 10_000);
+  assert.equal(costCents("gpt-6.2-sol", { ...usage, cacheWriteTokens: 0 }, 0), (6800 * 2 + 60 * 10) / 10_000);
 });
 
 test("the loop stops at the round cap", async () => {
@@ -286,7 +295,7 @@ test("the heartbeat is told what is new and remembers every entry as seen; the a
     { id: "note:2", line: "[note:2] new" },
   ];
   const beat = await runGuideSession(session({ kind: "heartbeat", callModel: model, entries, seen: new Set(["note:1"]) }));
-  assert.match(requests[0].input[0].content, /# NEW SINCE LAST TIME[\s\S]*\[note:2\] new[\s\S]*# WHAT YOU HAD ALREADY SEEN[\s\S]*\[note:1\] old/);
+  assert.match(requests[0].input[0].content, /# NEW SINCE LAST TIME[\s\S]*\[note:2\] new/);
   assert.deepEqual(beat.seen, ["note:1", "note:2"]);
   assert.equal(beat.counts.entriesNew, 1);
   assert.ok(!requests[0].tools.some((t: any) => t.name === "send_action"));
@@ -349,4 +358,69 @@ test("a quick pass sends at most two actions and has no file tool", async () => 
   assert.ok(!requests[0].tools.some((t: any) => t.name === "write_file"));
   assert.match(requests[3].input.at(-1).output, /^Not sent\. A quick pass sends at most 2 actions/);
   assert.deepEqual(result.actions.map((a) => a.thread), ["one", "two"]);
+});
+
+test("after the first time, the heartbeat and the light pass are sent what is new, the seen entries their files cite in any form, and the answers and sends, not every old entry", async () => {
+  const entries = [
+    { id: "memory:mm1", line: "[memory:mm1] married to Priya" },
+    { id: "goal:g_family", line: "[goal:g_family] pray with Theo" },
+    { id: "note:n501", line: "[note:n501] cited whole" },
+    { id: "reading:r1", line: "[reading:r1] never cited" },
+    { id: "answer:8b7e1d02", line: "[answer:8b7e1d02] not for me" },
+    { id: "sent:3f2a9c41", line: "[sent:3f2a9c41] opened, no answer" },
+    { id: "note:new", line: "[note:new] fresh" },
+  ];
+  const files = {
+    "who.md": "Told me: married [mm1]. Wants to pray [g_family].\n",
+    "tries.md": "- Men's breakfast [8b7e1d02]. Turned down.\n",
+    "ideas.md": "## For breadth\n\n31. **Opportunity:** a note (note:n501).\n",
+  };
+  const seen = new Set(entries.filter((e) => e.id !== "note:new").map((e) => e.id));
+  for (const kind of ["heartbeat", "light"] as const) {
+    const { model, requests } = scripted([[say("ok")]]);
+    await runGuideSession(session({ kind, callModel: model, entries, files, seen, searches: 0 }));
+    const input: string = requests[0].input[0].content;
+    assert.doesNotMatch(input, /WHAT YOU HAD ALREADY SEEN|never cited/);
+    const [fresh, rest] = input.split("# WHAT YOUR FILES REST ON");
+    assert.match(fresh, /# NEW SINCE LAST TIME[\s\S]*\[note:new\] fresh/);
+    const [cited, signals] = rest.split("# THEIR ANSWERS, AND WHAT IS STILL UNANSWERED");
+    for (const id of ["memory:mm1", "goal:g_family", "note:n501", "answer:8b7e1d02"]) assert.ok(cited.includes(`[${id}]`), id);
+    assert.ok(signals.includes("[sent:3f2a9c41]") && !signals.includes("[answer:8b7e1d02]"));
+  }
+});
+
+test("edit_file is offered wherever write_file is, edits the folder, and file and action characters are counted", async () => {
+  const edit = { path: "ideas.md", old: "A reading", new: "A psalm" };
+  const append = { path: "log.md", old: "", new: "- 7 Dec: sent one.\n" };
+  const { model, requests } = scripted([
+    [call("edit_file", edit, "e1"), call("edit_file", { path: "ideas.md", old: "nowhere", new: "x" }, "e2"), call("write_file", { path: "who.md", content: "Hannah." }, "w1")],
+    [call("edit_file", append, "e3"), call("send_action", sendArgs(), "a1"), call("send_action", sendArgs({ time: "23:00" }), "a2")],
+    [say("Done.")],
+  ]);
+  const result = await runGuideSession(session({ callModel: model }));
+  const names = requests[0].tools.map((t: any) => t.name);
+  assert.ok(names.includes("write_file") && names.includes("edit_file"));
+  const outputs = requests[2].input.filter((i: any) => i.type === "function_call_output").map((i: any) => i.output);
+  assert.deepEqual(outputs.slice(0, 4).map((o: string) => o.split(".")[0]), ["Written", "Not written", "Written", "Written"]);
+  assert.equal(result.folder.files.get("ideas.md"), "1. A psalm for the table.\n");
+  assert.equal(result.folder.files.get("log.md"), "- 7 Dec: sent one.\n");
+  assert.equal(result.counts.filesWritten, 3);
+  assert.equal(result.counts.fileChars, "A reading".length + "A psalm".length + "Hannah.".length + append.new.length);
+  assert.equal(result.counts.actionChars, JSON.stringify(sendArgs()).length, "only the accepted action");
+  assert.equal(result.counts.why, undefined);
+  for (const kind of ["heartbeat", "light"] as const) {
+    const s = scripted([[say("ok")]]);
+    await runGuideSession(session({ kind, searches: 0, callModel: s.model }));
+    assert.ok(s.requests[0].tools.some((t: any) => t.name === "edit_file"), kind);
+  }
+  const quick = scripted([[say("ok")]]);
+  await runGuideSession(session({ kind: "quick", callModel: quick.model }));
+  assert.ok(!quick.requests[0].tools.some((t: any) => t.name === "edit_file"));
+});
+
+test("the strongest ideas are the first six items on the page, whatever their numbers", () => {
+  const items = [31, 13, 40, 5, 6, 33, 2, 1].map((n) => `${n}. **Idea:** idea ${n}.`).join("\n");
+  const top = strongestIdeas(items);
+  assert.ok(top.includes("idea 13.") && top.includes("idea 33.") && !top.includes("idea 2.") && !top.includes("idea 1."));
+  assert.equal(strongestIdeas(`## Strongest\n\n41. a\n\n## For breadth\n\n3. b`), "## Strongest\n\n41. a\n\n");
 });

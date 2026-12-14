@@ -143,13 +143,13 @@ export function sourcesOf(c: GuideCase, state: GuideState): Set<string> {
   return new Set([c.person, c.around, ...Object.values(c.files ?? {}), ...c.searches.filter((s) => answered.has(s.query)).map((s) => s.text)].flatMap(urlsIn));
 }
 
-/** The twelve strongest ideas and every action, each with its own checks; the run's own checks. */
+/** The six strongest ideas and every action, each with its own checks; the run's own checks. */
 export function guideItems(c: GuideCase, state: GuideState): { items: GuideItem[]; checks: CaseRun["checks"] } {
   const sources = sourcesOf(c, state);
   const confidences = c.confidences ?? [];
   const history = c.history ?? [];
   const ideas = parseIdeas(state.files["ideas.md"] ?? "");
-  const strongest = (ideas.some((i) => i.section === "strongest") ? ideas.filter((i) => i.section === "strongest") : ideas).slice(0, 12);
+  const strongest = (ideas.some((i) => i.section === "strongest") ? ideas.filter((i) => i.section === "strongest") : ideas).slice(0, 6);
   const items: GuideItem[] = [
     ...strongest.map((idea): GuideItem => ({ key: `idea:${idea.number}`, kind: "idea", label: `Idea ${idea.number}`, text: idea.text, checks: ideaChecks(idea, sources), answers: null, graderPass: null })),
     ...state.actions.map((a, i): GuideItem => ({

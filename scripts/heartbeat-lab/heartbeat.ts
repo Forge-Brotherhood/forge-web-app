@@ -208,7 +208,7 @@ export async function runStep(step: Step, sample: string, options: ModelOptions 
   const work: Beat["work"] = [];
   const actions: Action[] = [];
   let searches = 0;
-  const searchUsage: Usage = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, reasoningTokens: 0 };
+  const searchUsage: Usage = { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 };
   const handle = async (name: string, args: any): Promise<string> => {
     if (name === "write_file") {
       writeWorkspaceFile(sample, args.path, args.content);

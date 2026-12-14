@@ -17,7 +17,7 @@ export async function guideRun(runId: string) {
     else if (kind === "quick") status = await quickStep(runId);
     else {
       status = await heartbeatStep(runId);
-      // A heartbeat with nothing new is skipped; an idea's day or a reading may still be due.
+      // A heartbeat with nothing new is skipped; the actions step still writes the near readings' lead-ins, and an idea's day may be due.
       if (status === "ok" || status === "nothing_new") status = await actionsStep(runId);
     }
   } catch {

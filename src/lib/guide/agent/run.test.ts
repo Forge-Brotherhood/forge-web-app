@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import type { SharedRecord } from "@/lib/guide/vault/sharedVault";
 import { getKVClient } from "@/lib/kv";
 import type { ModelCall } from "./model";
-import { actionsDue, churchIdOf, runEnd, runGuideStep, type StepDeps } from "./run";
+import { actionsDue, churchIdOf, runEnd, runGuideStep, weightOf, type StepDeps } from "./run";
 import type { RunInfo } from "./store";
 
 after(() => getKVClient().disconnect?.());
@@ -272,18 +272,128 @@ test("the actions step is skipped without a model call when nothing is near, due
 
 test("each thing that makes the actions step run", () => {
   const today = "2026-12-07";
-  const base = { actionsSeen: new Set(["note:1"]), entries: [{ id: "note:1" }], ideas: "1. **Plan:** work, 2026-12-11. sent 2026-12-01.", coming: [], today };
+  const e = (id: string, line = id) => ({ id, line });
+  const base = { actionsSeen: new Set(["note:1"]), lastChose: "2026-12-01", entries: [e("note:1")], around: [], ideas: "1. **Plan:** work, 2026-12-11. sent 2026-12-01.", today };
   assert.equal(actionsDue(base), null);
   assert.equal(actionsDue({ ...base, actionsSeen: null }), "first");
-  assert.equal(actionsDue({ ...base, entries: [...base.entries, { id: "answer:abcd1234" }] }), "answer");
-  assert.equal(actionsDue({ ...base, entries: [...base.entries, { id: "sent:abcd1234" }] }), "unanswered");
-  assert.equal(actionsDue({ ...base, entries: [...base.entries, { id: "note:2" }] }), null, "a new note alone waits for the next day that is near");
-  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-10. next follow-up 2026-12-10." }), "idea_day");
-  assert.equal(actionsDue({ ...base, ideas: "**Opportunity:** on 2026-12-08 [note:1]" }), null, "only Plan lines count");
-  const reading = { goalId: "g", day: "2026-12-08", refs: ["JHN:8"], ends: [] };
-  assert.equal(actionsDue({ ...base, coming: [{ ...reading, leadIn: false }] }), "lead_in");
-  assert.equal(actionsDue({ ...base, coming: [{ ...reading, leadIn: true }] }), null);
-  assert.equal(actionsDue({ ...base, coming: [{ ...reading, day: "2026-12-09", leadIn: false }] }), null, "only today and tomorrow");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, e("answer:abcd1234")] }), "answer");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, e("note:2")] }), "theirs", "anything of theirs wakes it");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, e("reading:JHN.3.1207")] }), "theirs", "a chapter read too");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, e("activity:g1-check_in-1207", "Not taken up yet.")] }), null, "an offer they have not touched is not theirs");
+  assert.equal(actionsDue({ ...base, entries: [...base.entries, e("sent:abcd1234")] }), "unanswered");
+  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-07. next follow-up 2026-12-07." }), "idea_day");
+  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-10." }), null, "a Plan day ahead waits for its day");
+  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-01." }), null, "the day it last chose was already chosen on");
+  assert.equal(actionsDue({ ...base, ideas: "**Opportunity:** on 2026-12-07 [note:1]" }), null, "only Plan lines count");
+  assert.equal(actionsDue({ ...base, around: [e("church:info"), e("town:area")] }), "around", "news around them, once QUIET_DAYS have passed");
+  assert.equal(actionsDue({ ...base, lastChose: "2026-12-05", around: [e("church:info")] }), null, "news around them is not theirs, and waits like a send");
+  assert.equal(actionsDue({ ...base, around: [e("note:2")] }), "around", "only their own entries are theirs");
+});
+
+test("a person who is away: follow-ups and Plan days wait three days from the last choice, and a skipped day is caught up", () => {
+  const away = { actionsSeen: new Set<string>(), lastChose: "2026-12-04", entries: [], around: [] };
+  // Day 1 after it chose, a Plan line names that day: it waits.
+  assert.equal(actionsDue({ ...away, ideas: "1. **Plan:** work, 2026-12-05.", today: "2026-12-05" }), null);
+  assert.equal(actionsDue({ ...away, entries: [{ id: "sent:abcd1234", line: "x" }], ideas: "", today: "2026-12-05" }), null, "an unanswered send waits too");
+  // Day 3: a Plan line for today runs it, and so does one for day 1, which was skipped.
+  assert.equal(actionsDue({ ...away, ideas: "1. **Plan:** work, 2026-12-07.", today: "2026-12-07" }), "idea_day");
+  assert.equal(actionsDue({ ...away, ideas: "1. **Plan:** work, 2026-12-05.", today: "2026-12-07" }), "idea_day", "a skipped day is caught up");
+  assert.equal(actionsDue({ ...away, entries: [{ id: "sent:abcd1234", line: "x" }], ideas: "", today: "2026-12-07" }), "unanswered");
+  // Anything of theirs, or an answer, does not wait.
+  assert.equal(actionsDue({ ...away, entries: [{ id: "answer:abcd1234", line: "x" }], ideas: "", today: "2026-12-05" }), "answer");
+  assert.equal(actionsDue({ ...away, entries: [{ id: "highlight:abcd1234", line: "x" }], ideas: "", today: "2026-12-05" }), "theirs");
+  // News around them waits as a send does.
+  assert.equal(actionsDue({ ...away, around: [{ id: "church:info", line: "x" }], ideas: "", today: "2026-12-05" }), null);
+  assert.equal(actionsDue({ ...away, around: [{ id: "church:info", line: "x" }], ideas: "", today: "2026-12-07" }), "around");
+});
+
+test("entries weigh by their kind", () => {
+  const w = (id: string, line = id) => weightOf([{ id, line }]);
+  assert.deepEqual(
+    ["journal:a", "answer:a", "conversation:a", "checkin:a-1207", "note:a", "highlight:a", "reading:JHN.3.1207", "sent:a", "outreach:a", "church:info", "town:area", "season:a"].map((id) => w(id)),
+    [5, 5, 4, 4, 3, 1, 1, 1, 1, 1, 1, 1],
+  );
+  assert.equal(w("activity:g1-check_in-1207", "x. They did it."), 3, "an activity they did something with");
+  assert.equal(w("activity:g1-check_in-1207", "x. Not taken up yet."), 1, "an offer they have not touched");
+  assert.equal(weightOf([{ id: "reading:a", line: "x" }, { id: "note:a", line: "x" }]), 4);
+});
+
+// One person's day: what the heartbeat, the quick pass and the actions step have seen, and what is new.
+function day(entries: { id: string; line: string }[], state: { seenAt?: string | null; actionsAt?: string | null } = {}, around: { id: string; line: string }[] = []) {
+  const old = ["journal:old"];
+  const saved: SharedRecord[] = [
+    { collection: "guide_file", id: "ideas.md", value: { path: "ideas.md", content: "1. **Plan:** work, 2026-12-20." }, updatedAt: NOW },
+    ...(state.seenAt === null ? [] : [{ collection: "guide_state", id: "seen", value: { seen: old, updatedAt: state.seenAt ?? "2026-12-06T10:00:00.000Z" } as unknown, updatedAt: NOW }]),
+    ...(state.actionsAt === null ? [] : [{ collection: "guide_state", id: "actions", value: { seen: old, updatedAt: state.actionsAt ?? "2026-12-06T10:00:00.000Z" } as unknown, updatedAt: NOW }]),
+  ];
+  let calls = 0;
+  const h = harness("full", async () => (calls++, { output: [say("done")], usage: { input_tokens: 100, output_tokens: 50 } }), {
+    listShared: async () => ({ records: saved, skipped: 0 }),
+    renderEntries: () => ({ first: "Today is.", standing: [], entries: [{ id: "journal:old", line: "x" }, ...entries] }),
+    aroundEntries: async () => around,
+  });
+  return { h, calls: () => calls };
+}
+
+const chapter = { id: "reading:JHN.3.1207", line: "[reading:JHN.3.1207] read John 3." };
+
+test("only a chapter read: the heartbeat and the quick pass wait, the actions step runs as theirs", async () => {
+  const beat = day([chapter]);
+  assert.equal(await runGuideStep("heartbeat", "run-1", beat.h.deps), "nothing_new");
+  assert.equal(beat.calls(), 0);
+  assert.equal(beat.h.saves.length, 0, "the reading stays unseen and adds up towards the next heartbeat");
+  assert.equal(JSON.parse(beat.h.logs[0]).weight, 1);
+  assert.deepEqual(beat.h.ended, [], "the Workflow goes on to the actions step");
+
+  const quick = day([chapter]);
+  assert.equal(await runGuideStep("quick", "run-1", quick.h.deps), "nothing_new");
+  assert.equal(quick.calls(), 0);
+
+  const act = day([chapter]);
+  assert.equal(await runGuideStep("actions", "run-1", act.h.deps), "ok");
+  assert.equal((act.h.counted[0] as any).why, "theirs");
+  assert.equal(JSON.parse(act.h.logs[0]).why, "theirs");
+});
+
+test("a journal entry: the heartbeat, the quick pass and the actions step all run", async () => {
+  const journal = { id: "journal:j2", line: "[journal:j2] wrote." };
+  const beat = day([journal]);
+  assert.equal(await runGuideStep("heartbeat", "run-1", beat.h.deps), "ok");
+  assert.equal(JSON.parse(beat.h.logs[0]).weight, 5);
+  assert.equal(await runGuideStep("quick", "run-1", day([journal]).h.deps), "ok");
+  const act = day([journal]);
+  assert.equal(await runGuideStep("actions", "run-1", act.h.deps), "ok");
+  assert.equal((act.h.counted[0] as any).why, "theirs");
+});
+
+test("light things add up to a heartbeat, and anything new wakes one three days after the last", async () => {
+  const light = [chapter, { id: "highlight:h1", line: "x" }, { id: "reading:JHN.4.1207", line: "x" }, { id: "sent:s1", line: "x" }];
+  assert.equal(await runGuideStep("heartbeat", "run-1", day(light.slice(0, 4)).h.deps), "nothing_new", "weight 4");
+  assert.equal(await runGuideStep("heartbeat", "run-1", day([...light, { id: "outreach:o1", line: "x" }]).h.deps), "ok", "weight 5");
+  // 10:00 UTC is the morning of that day in New York; today there is 7 December.
+  assert.equal(await runGuideStep("heartbeat", "run-1", day([chapter], { seenAt: "2026-12-05T10:00:00.000Z" }).h.deps), "nothing_new", "two days");
+  assert.equal(await runGuideStep("heartbeat", "run-1", day([chapter], { seenAt: "2026-12-04T10:00:00.000Z" }).h.deps), "ok", "three days");
+  assert.equal(await runGuideStep("heartbeat", "run-1", day([], { seenAt: "2026-11-01T10:00:00.000Z" }).h.deps), "nothing_new", "nothing new at all");
+  assert.equal(await runGuideStep("heartbeat", "run-1", day([chapter], { seenAt: null }).h.deps), "ok", "the first time");
+});
+
+test("news around them does not weigh towards a heartbeat; it is taken up with something weighty of theirs or three days after the last", async () => {
+  const news = ["church:a", "church:b", "town:c", "town:d", "church:e", "town:f"].map((id) => ({ id, line: "x" }));
+  const quiet = day([], {}, news);
+  assert.equal(await runGuideStep("heartbeat", "run-1", quiet.h.deps), "nothing_new", "six pieces of news, the day after the last");
+  assert.equal(JSON.parse(quiet.h.logs[0]).weight, 0);
+  assert.equal(await runGuideStep("heartbeat", "run-1", day([{ id: "journal:j2", line: "x" }], {}, news).h.deps), "ok");
+  assert.equal(await runGuideStep("heartbeat", "run-1", day([], { seenAt: "2026-12-04T10:00:00.000Z" }, news).h.deps), "ok", "three days");
+});
+
+test("a quick pass wakes for an answer or the person's own entries weighing three, not for a chapter or a highlight", async () => {
+  const ran = async (entries: { id: string; line: string }[]) => runGuideStep("quick", "run-1", day(entries).h.deps);
+  assert.equal(await ran([{ id: "answer:a1", line: "x" }]), "ok");
+  assert.equal(await ran([{ id: "note:n1", line: "x" }]), "ok");
+  assert.equal(await ran([{ id: "conversation:c1", line: "x" }]), "ok");
+  assert.equal(await ran([chapter, { id: "highlight:h1", line: "x" }]), "nothing_new", "weight 2");
+  assert.equal(await ran([chapter, { id: "highlight:h1", line: "x" }, { id: "highlight:h2", line: "x" }]), "ok", "weight 3");
+  assert.equal(await ran([chapter, { id: "sent:s1", line: "x" }, { id: "outreach:o1", line: "x" }]), "nothing_new", "what the guide sent is not theirs");
 });
 
 test("a run always ends as done, skipped or failed", () => {
@@ -291,4 +401,112 @@ test("a run always ends as done, skipped or failed", () => {
   assert.deepEqual(runEnd("no_actions_due"), { status: "done", error: null });
   assert.deepEqual(runEnd("nothing_new"), { status: "skipped", error: null });
   for (const code of ["failed", "no_grant", "missing", "not_running", "step_crashed"]) assert.deepEqual(runEnd(code), { status: "failed", error: code });
+});
+
+// The day's reading lead-ins, written on a full run by their own call before the actions loop.
+const goal: SharedRecord = { collection: "goal", id: "goal-john-00000001", value: { title: "Read John", why: "To know him.", shape: "finish", status: "active", schedule: { books: ["JHN"], startDate: "2026-12-01", chaptersPerDay: 1 } }, updatedAt: NOW };
+const leadIn = (day: string, ref: string, over: Record<string, unknown> = {}) => ({
+  ...sendArgs,
+  idea: "daily reading",
+  thread: "reading",
+  day,
+  time: "11:00",
+  surface: "reading",
+  matters: 2,
+  opening: [{ kind: "text", text: "This chapter keeps the feast in view. Read for what Jesus says about who he is.", block: null }],
+  choices: [],
+  plan: { after: "", until: day, guess: "", learns: "", why: "w" },
+  activity: JSON.stringify({ type: "reading", goal_id: "goal-john-00000001", payload: { ref, focus: "Who he is.", notes: [] } }),
+  ...over,
+});
+
+/** A model that writes each lead-in it is asked for (the forced send_action calls) and answers the loop from `loop`; `events` keeps the order of calls and saves. */
+function withLeadIns(loop: any[][] | null, events: string[], over: (h: ReturnType<typeof harness>) => Partial<StepDeps> = () => ({})) {
+  const loopInputs: string[] = [];
+  let i = 0;
+  const model: ModelCall = async (body: any) => {
+    if (body.tool_choice) {
+      events.push("lead_in");
+      const [, day, ref] = JSON.stringify(body.input).match(/Write the lead-in for (\d{4}-\d{2}-\d{2}): (JHN:\d+)/)!;
+      return { output: [call("send_action", leadIn(day, ref))], usage: { input_tokens: 100, output_tokens: 50 } };
+    }
+    events.push("loop");
+    if (!loop) throw new Error(`timeout while writing about ${SECRET}`);
+    if (i === 0) loopInputs.push(body.input[0].content);
+    return { output: loop[i++] ?? [say("done")], usage: { input_tokens: 100, output_tokens: 50 } };
+  };
+  const h = harness("full", model);
+  Object.assign(h.deps, {
+    listShared: async () => ({ records: [...records, goal], skipped: 0 }),
+    resolveCard: async (_u: string, json: string, kind: string, blockId: string) => ({ ok: true, block: { id: blockId, ...JSON.parse(json), kind } }),
+    saveShared: async (_u: string, _k: Buffer, writes: any[]) => (events.push(`save:${writes.length}`), void h.saves.push(writes)),
+    ...over(h),
+  });
+  return { h, loopInputs };
+}
+
+test("a full run's actions step writes the missing lead-ins first, saves them and their notifications, records them under lead_in, and its loop sees them planned", async () => {
+  const events: string[] = [];
+  const { h, loopInputs } = withLeadIns([[say("done")]], events);
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "ok");
+  assert.deepEqual(events, ["lead_in", "lead_in", "lead_in", "save:3", "loop", "save:1"], "today to two days ahead, saved before the loop starts");
+  assert.deepEqual(h.saves[0].map((w) => [w.collection, (w.value as any).day, (w.value as any).surface]), [["guide_action", "2026-12-07", "reading"], ["guide_action", "2026-12-08", "reading"], ["guide_action", "2026-12-09", "reading"]]);
+  // Nothing else is planned on those days, so each keeps its notification, at its day and time.
+  assert.deepEqual(h.sends.map((s) => s.sendAt.toISOString()), ["2026-12-07T16:00:00.000Z", "2026-12-08T16:00:00.000Z", "2026-12-09T16:00:00.000Z"]);
+  assert.equal(h.sends[0].sealed, `sealed(9:guide_push/user-1:${(h.saves[0][0].value as any).id})`);
+  assert.match(loopInputs[0], /Mon 2026-12-07: John 7 \(JHN:7\)\. Lead-in planned\./);
+  assert.match(loopInputs[0], /# ALREADY PLANNED\n\n- 2026-12-07 11:00, reading:goal-john-00000001: daily reading \(with a notification\)/);
+  const [leadIns, actions] = h.counted as any[];
+  assert.deepEqual([leadIns.step, leadIns.rounds, leadIns.actionsSaved, leadIns.inputTokens, leadIns.leadInsMissing], ["lead_in", 3, 3, 300, 0]);
+  assert.equal(actions.step, "actions");
+  assert.ok(!h.logs.some(readable));
+});
+
+test("the lead-ins are written even when the actions loop does not run", async () => {
+  const events: string[] = [];
+  const quiet = [
+    ...records.filter((r) => r.collection !== "guide_file"),
+    goal,
+    { collection: "guide_state", id: "actions", value: { seen: ["journal:old", "journal:j1", "church:info"] }, updatedAt: NOW },
+  ];
+  const { h } = withLeadIns([], events, () => ({ listShared: async () => ({ records: quiet, skipped: 0 }) }));
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "no_actions_due");
+  assert.deepEqual(events, ["lead_in", "lead_in", "lead_in", "save:3"]);
+  assert.equal(h.sends.length, 3);
+  assert.deepEqual((h.counted as any[]).map((c) => c.step), ["lead_in", "actions"]);
+});
+
+test("a loop that fails after the lead-ins keeps them", async () => {
+  const events: string[] = [];
+  const { h } = withLeadIns(null, events);
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "failed");
+  assert.deepEqual(events, ["lead_in", "lead_in", "lead_in", "save:3", "loop"]);
+  assert.equal(h.sends.length, 3);
+  assert.equal((h.counted[0] as any).step, "lead_in");
+  assert.deepEqual(h.ended, [{ status: "failed", error: "actions:model_failed" }]);
+});
+
+test("a lead-in call that fails is recorded by its code, and the actions step goes on", async () => {
+  const events: string[] = [];
+  const { h } = withLeadIns([[say("done")]], events, () => ({
+    callModel: async (body: any) => {
+      if (body.tool_choice) throw new Error(`timeout while writing about ${SECRET}`);
+      return { output: [say("done")], usage: { input_tokens: 100, output_tokens: 50 } };
+    },
+  }));
+  assert.equal(await runGuideStep("actions", "run-1", h.deps), "ok");
+  assert.deepEqual((h.counted as any[]).map((c) => [c.step, c.error]), [["lead_in", "model_failed"], ["actions", undefined]]);
+  assert.equal(h.saves.length, 1, "only the loop's save");
+  assert.ok(!h.logs.some(readable) && !h.counted.some((c) => readable(JSON.stringify(c))));
+  assert.deepEqual(h.ended, []);
+});
+
+test("no lead-ins are written by a heartbeat, a quick pass or a light pass", async () => {
+  for (const kind of ["heartbeat", "quick", "light"] as const) {
+    const events: string[] = [];
+    const { h } = withLeadIns([[say("done")]], events);
+    assert.equal(await runGuideStep(kind, "run-1", h.deps), "ok");
+    assert.ok(!events.includes("lead_in"), kind);
+    assert.ok(!(h.counted as any[]).some((c) => c.step === "lead_in"));
+  }
 });

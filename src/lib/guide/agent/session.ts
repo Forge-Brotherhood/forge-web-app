@@ -4,7 +4,7 @@ import { ACTIVITY_SURFACES, buildAction, checkAction, clockOf, sendActionArgs, s
 import { buildActivity } from "./activity";
 import { MODEL_TIMEOUT_MS, REASONING_EFFORT, SEND_NOW_FROM, TIERS, costCents } from "./config";
 import type { Entry } from "./entries";
-import { FILE_PATH, newFolder, writeFile, type Folder } from "./folder";
+import { FILE_PATH, editFile, newFolder, writeFile, type Folder } from "./folder";
 import { runAgentLoop, withTimeout } from "./loop";
 import { addUsage, noUsage, type ModelCall, type Usage } from "./model";
 import { comingReadings, comingUpSection, type PlanGoal } from "./schedule";
@@ -74,10 +74,16 @@ export type SessionCounts = Usage & {
   actionsSaved: number;
   actionsRefused: number;
   rounds: number;
-  /** Actions step: readings from today to three days ahead still without a lead-in when it ended. */
+  /** Lead-in call: readings it could not write a lead-in for. */
   leadInsMissing: number;
   /** The step's model calls and searches, priced from config.USD_PER_MILLION. */
   costCents: number;
+  /** Characters the model sent in accepted file writes and edits (an edit's old and new text). */
+  fileChars: number;
+  /** Characters of the argument JSON of accepted send_action calls. */
+  actionChars: number;
+  /** Why the step ran, as a code set by run.ts. */
+  why?: string;
 };
 
 /** `seen`: every entry id this step was given, kept as guide_state "seen" (heartbeat, light) or "actions". */
@@ -90,12 +96,28 @@ export type SessionResult = { folder: Folder; actions: GuideAction[]; seen: stri
 const WRITE_FILE = {
   type: "function",
   name: "write_file",
-  description: "Create or replace one file in your folder. Send the whole file. Empty content deletes it.",
+  description: "Create a file in your folder, or replace one whole. Send the whole file. Empty content deletes it. To change part of a file you have, use edit_file.",
   strict: true,
   parameters: {
     type: "object",
     properties: { path: { type: "string", description: 'A name ending in .md, optionally inside one folder: "who.md", "decisions/work.md".' }, content: { type: "string" } },
     required: ["path", "content"],
+    additionalProperties: false,
+  },
+};
+const EDIT_FILE = {
+  type: "function",
+  name: "edit_file",
+  description: "Change part of one file in your folder: the old text, which must occur exactly once in the file, is replaced by the new. Empty old text adds the new text to the end of the file, creating it if there is none.",
+  strict: true,
+  parameters: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: 'A name ending in .md, optionally inside one folder: "who.md", "decisions/work.md".' },
+      old: { type: "string", description: "The exact text to replace, copied from the file, with enough of it to occur once. Empty to append." },
+      new: { type: "string", description: "The text to put in its place. Empty removes the old text." },
+    },
+    required: ["path", "old", "new"],
     additionalProperties: false,
   },
 };
@@ -116,33 +138,42 @@ const SHOW_BLOCK = {
   description: "Make one of the app's cards for the opening message you are writing. It answers with the card's id: put that id in a block segment of the opening, where the card goes.",
 };
 
-/** The finishing check covers today and this many days after it, and nudges at most this often. */
-const LEAD_IN_DAYS = 4;
-const MAX_LEAD_IN_NUDGES = 2;
-
 const section = (title: string, lines: string[]) => `## ${title}\n\n${lines.length ? lines.join("\n") : "Nothing."}`;
 const lines = (entries: Entry[]) => entries.map((e) => e.line);
 
-/** ideas.md's strongest ideas: everything before "## For breadth", or the first twelve items when it has no such heading. */
+/** ideas.md's strongest ideas: everything before "## For breadth", or the first six items on the page, whatever their numbers, when it has no such heading. */
 export function strongestIdeas(ideas: string): string {
   const breadth = ideas.search(/^#+\s*for breadth/im);
   if (breadth >= 0) return ideas.slice(0, breadth);
-  const thirteenth = ideas.search(/^\s*13\.\s/m);
-  return thirteenth >= 0 ? ideas.slice(0, thirteenth) : ideas;
+  const seventh = [...ideas.matchAll(/^\s*\d+\.\s/gm)][6]?.index;
+  return seventh !== undefined ? ideas.slice(0, seventh) : ideas;
+}
+
+/**
+ * Entries `text` cites: by the whole id anywhere ("note:ab12cd34"), or by the part after the colon in
+ * square brackets ("[ab12cd34]", "[ab12cd34, g_family]"), as the files write them.
+ */
+function citedIn(text: string): (e: Entry) => boolean {
+  const tags = new Set([...text.matchAll(/\[([^\]]+)\]/g)].flatMap((m) => m[1].split(/[\s,;]+/)));
+  return (e) => text.includes(e.id) || tags.has(e.id.slice(e.id.indexOf(":") + 1));
+}
+
+/** The seen entries `text` cites, and the seen answers and sends it does not. */
+function restsOn(s: SessionInput, text: string): { cited: Entry[]; signals: Entry[] } {
+  const seen = [...s.entries, ...s.around].filter((e) => s.seen.has(e.id));
+  const cites = citedIn(text);
+  return { cited: seen.filter(cites), signals: seen.filter((e) => !cites(e) && /^(answer|sent):/.test(e.id)) };
 }
 
 /**
  * What the actions step is told about the person once it has chosen before: what is new since then,
  * the entries its strongest ideas cite, and every answer and unanswered send, not the whole history.
- * The judging rests on ideas.md, which the heartbeat has just rewritten from every entry; the entries
+ * The judging rests on ideas.md, which the heartbeats keep; the entries
  * are there for the person's own words in what it writes, and for their signals.
  */
 function actionsKnown(s: SessionInput, folder: Folder): string {
-  const all = [...s.entries, ...s.around];
-  const fresh = all.filter((e) => !s.seen.has(e.id));
-  const top = strongestIdeas(folder.files.get("ideas.md") ?? "");
-  const cited = all.filter((e) => s.seen.has(e.id) && top.includes(e.id));
-  const signals = all.filter((e) => s.seen.has(e.id) && !top.includes(e.id) && /^(answer|sent):/.test(e.id));
+  const fresh = [...s.entries, ...s.around].filter((e) => !s.seen.has(e.id));
+  const { cited, signals } = restsOn(s, strongestIdeas(folder.files.get("ideas.md") ?? ""));
   return [
     `# NEW SINCE YOU LAST CHOSE\n\n${lines(fresh).join("\n") || "Nothing."}`,
     `# WHAT YOUR STRONGEST IDEAS REST ON\n\n${lines(cited).join("\n") || "Nothing."}`,
@@ -150,15 +181,28 @@ function actionsKnown(s: SessionInput, folder: Folder): string {
   ].join("\n\n");
 }
 
+/**
+ * What the heartbeat and the light pass are told once they have been before: what is new, the seen
+ * entries anywhere in the folder cites, and every answer and send. The folder is the memory of the rest.
+ */
+function heartbeatKnown(s: SessionInput, folder: Folder): string {
+  const isNew = (e: Entry) => !s.seen.has(e.id);
+  const { cited, signals } = restsOn(s, [...folder.files.values()].join("\n"));
+  return [
+    `# NEW SINCE LAST TIME\n\n${section("About them", lines(s.entries.filter(isNew)))}\n\n${section("Around them", lines(s.around.filter(isNew)))}`,
+    `# WHAT YOUR FILES REST ON\n\n${lines(cited).join("\n") || "Nothing."}`,
+    `# THEIR ANSWERS, AND WHAT IS STILL UNANSWERED\n\n${lines(signals).join("\n") || "Nothing more."}`,
+  ].join("\n\n");
+}
+
 function inputFor(s: SessionInput, folder: Folder): string {
   const now = `# NOW\n\n${[s.first, ...s.standing].join("\n")}`;
-  const isNew = (e: Entry) => !s.seen.has(e.id);
   const known =
     (s.kind === "actions" || s.kind === "quick") && s.seen.size > 0
       ? actionsKnown(s, folder)
       : s.seen.size === 0
         ? `# WHAT YOU KNOW\n\n${s.kind !== "actions" ? "This is your first time with this person, so all of it is new.\n\n" : ""}${section("About them", lines(s.entries))}\n\n${section("Around them", lines(s.around))}`
-        : `# NEW SINCE LAST TIME\n\n${section("About them", lines(s.entries.filter(isNew)))}\n\n${section("Around them", lines(s.around.filter(isNew)))}\n\n# WHAT YOU HAD ALREADY SEEN\n\n${section("About them", lines(s.entries.filter((e) => !isNew(e))))}\n\n${section("Around them", lines(s.around.filter((e) => !isNew(e))))}`;
+        : heartbeatKnown(s, folder);
   const planned = `# ALREADY PLANNED\n\n${
     s.planned.map((a) => `- ${a.day} ${a.time}, ${a.thread}: ${a.idea}${a.push ? " (with a notification)" : ""} [id ${a.id.slice(0, 8)}]`).join("\n") || "Nothing."
   }`;
@@ -174,7 +218,7 @@ function inputFor(s: SessionInput, folder: Folder): string {
 
 export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
   const folder = newFolder(Object.fromEntries(Object.entries(s.files).filter(([path]) => FILE_PATH.test(path))));
-  const counts: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, leadInsMissing: 0, costCents: 0, ...noUsage() };
+  const counts: SessionCounts = { entriesNew: 0, filesWritten: 0, searches: 0, actionsSaved: 0, actionsRefused: 0, rounds: 0, leadInsMissing: 0, costCents: 0, fileChars: 0, actionChars: 0, ...noUsage() };
   counts.entriesNew = [...s.entries, ...s.around].filter((e) => !s.seen.has(e.id)).length;
 
   // Addresses the agent may give: from what it was given, and from what it finds in this step.
@@ -190,12 +234,20 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
 
   const tools =
     s.kind === "heartbeat"
-      ? [WRITE_FILE, ...(s.searches > 0 ? [SEARCH_WEB] : [])]
-      : [...(s.kind === "quick" ? [] : [WRITE_FILE]), ...(s.searches > 0 ? [SEARCH_WEB] : []), sendActionTool(s.kind === "light"), SHOW_BLOCK];
+      ? [WRITE_FILE, EDIT_FILE, ...(s.searches > 0 ? [SEARCH_WEB] : [])]
+      : [...(s.kind === "quick" ? [] : [WRITE_FILE, EDIT_FILE]), ...(s.searches > 0 ? [SEARCH_WEB] : []), sendActionTool(s.kind === "light"), SHOW_BLOCK];
 
   const handle = async (name: string, args: any): Promise<string> => {
     if (name === "write_file") {
-      const refused = writeFile(folder, String(args.path ?? ""), String(args.content ?? ""));
+      const content = String(args.content ?? "");
+      const refused = writeFile(folder, String(args.path ?? ""), content);
+      if (!refused) counts.fileChars += content.length;
+      return refused ?? "Written.";
+    }
+    if (name === "edit_file" && tools.includes(EDIT_FILE)) {
+      const [old, next] = [String(args.old ?? ""), String(args.new ?? "")];
+      const refused = editFile(folder, String(args.path ?? ""), old, next);
+      if (!refused) counts.fileChars += old.length + next.length;
       return refused ?? "Written.";
     }
     if (name === "search_web" && tools.includes(SEARCH_WEB)) {
@@ -271,29 +323,13 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       const refused = checkAction(built.action, raw, { today: local.date, nowMinutes: local.minutes, quiet: s.quiet, sendClocks, planned: [...s.planned, ...actions], sources });
       if (refused) return refusal(refused);
       actions.push(built.action);
+      counts.actionChars += JSON.stringify(args).length;
       if (lands) landing.push(built.action);
       if (own) ownActions++;
       if (mayInterrupt) return `Sent. Its id is ${built.action.id}. You rated it ${matters}: if nothing in this run is rated higher, it reaches them at once with its notification. Otherwise it goes on their Home page when you finish, without one.`;
       return lands ? `Sent. Its id is ${built.action.id}. It goes on their Home page when you finish.` : `Sent. Its id is ${built.action.id}.`;
     }
     return `There is no tool called ${name} here.`;
-  };
-
-  // The finishing check: the model rations, so a step that would end with a near reading lacking its
-  // lead-in is told which ones, at most twice.
-  const missingLeadIns = () => comingReadings(s.goals, [...s.planned, ...actions], local.date, LEAD_IN_DAYS).filter((c) => !c.leadIn);
-  let nudges = 0;
-  const onFinish = () => {
-    if (s.kind !== "actions" || nudges >= MAX_LEAD_IN_NUDGES) return null;
-    const missing = missingLeadIns();
-    if (!missing.length) return null;
-    nudges++;
-    const title = (goalId: string) => s.goals.find((g) => g.id === goalId)?.title ?? goalId;
-    return [
-      "Before you finish: these readings still have no lead-in.",
-      ...missing.map((c) => `- The goal "${title(c.goalId)}" (goal_id ${c.goalId}), ${c.day}: ${c.refs.join(", ")}`),
-      "Send a reading action for each now, with its lead-in and notes, then finish.",
-    ].join("\n");
   };
 
   const loop = await runAgentLoop({
@@ -305,7 +341,6 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
     tools,
     handle,
     cacheKey: `guide-${s.runId}-${s.kind}`,
-    onFinish,
   });
   // One notification at once, at most: the highest rated (the first of equals) that passes the checks at
   // that moment, which is the first outside quiet hours. None when a notification already waits for then.
@@ -329,7 +364,6 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
     Object.assign(a, now);
     landed.push(a);
   }
-  if (s.kind === "actions") counts.leadInsMissing = missingLeadIns().length;
   addUsage(counts, loop.usage);
   counts.rounds = loop.rounds;
   counts.costCents = costCents(s.model, counts, counts.searches);

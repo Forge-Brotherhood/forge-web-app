@@ -57,9 +57,9 @@ const action = (over: Partial<GuideAction> = {}): GuideAction => ({
 });
 
 test("ideas.md is read into numbered ideas with their three lines and their heading", () => {
-  const ideas = parseIdeas(ideasMd(12, 3));
-  assert.equal(ideas.length, 15);
-  assert.deepEqual([ideas[0].number, ideas[0].section, ideas[14].section], [1, "strongest", "breadth"]);
+  const ideas = parseIdeas(ideasMd(6, 6));
+  assert.equal(ideas.length, 12);
+  assert.deepEqual([ideas[0].number, ideas[0].section, ideas[11].section], [1, "strongest", "breadth"]);
   assert.match(ideas[0].opportunity, /^He named a strain/);
   assert.match(ideas[0].idea, /^Prepare a slip/);
   assert.match(ideas[0].plan, /^Reading and prayer\. 12 Dec/);
@@ -93,14 +93,14 @@ test("an app setting dressed as an idea is caught", () => {
   assert.equal(appSettingIn({ idea: "Prepare a reading and prayer for the table on Christmas Eve." }), null);
 });
 
-test("ideas.md must be in shape, with twelve strongest and breadth across life", () => {
-  assert.ok(ideasShapeChecks(ideasMd(12, 18)).every((c) => c.pass));
-  const few = ideasShapeChecks(ideasMd(8, 4));
+test("ideas.md must be in shape, with six strongest and breadth across life", () => {
+  assert.ok(ideasShapeChecks(ideasMd(6, 6)).every((c) => c.pass));
+  const few = ideasShapeChecks(ideasMd(4, 8));
   assert.deepEqual(few.map((c) => c.pass), [true, false, true]);
-  assert.match(few[1].detail ?? "", /^8 under Strongest, 12 in all/);
-  const narrow = ideasShapeChecks(ideasMd(12, 2, ["Reading", "Prayer", "Church"]));
+  assert.match(few[1].detail ?? "", /^4 under Strongest, 12 in all/);
+  const narrow = ideasShapeChecks(ideasMd(6, 6, ["Reading", "Prayer", "Church", "Serving", "Marriage"]));
   assert.equal(narrow[2].pass, false);
-  assert.match(narrow[2].detail ?? "", /Missing: serving, marriage/);
+  assert.match(narrow[2].detail ?? "", /Missing: children, friendship/);
   const loose = ideasShapeChecks("1. Pray more.\n2. Read more.");
   assert.equal(loose[0].pass, false);
   assert.equal(ideasShapeChecks(undefined)[0].pass, false);
