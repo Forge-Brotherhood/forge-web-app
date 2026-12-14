@@ -4,9 +4,8 @@ import { GUIDE_SOUL } from "@/lib/guide/soul";
 
 /**
  * The agent's instructions: the guide's soul, unchanged, then the step's own (prompts/*.md). The
- * actions step and the quick pass then share writing.md: what the app can do, the opening message
- * and send_action's fields. Read from the project folder at run time; next.config.ts traces the files
- * into the Workflow route.
+ * quick pass then shares the parts of actions.md on writing and sending. Read from the project
+ * folder at run time; next.config.ts traces the files into the Workflow route.
  */
 
 export type PromptName = "heartbeat" | "actions" | "quick" | "light" | "lead_in";
@@ -17,7 +16,7 @@ const read = (file: string) => readFileSync(join(PROMPTS_DIR, file), "utf8").tri
 export const systemPrompt = (task: string): string => `${GUIDE_SOUL.trim()}\n\n${task.trim()}\n`;
 
 /** The sections of actions.md a quick pass shares with the actions step, by their headings. */
-const QUICK_SHARES = ["JUDGE", "ONE THING A DAY ABOUT ANY ONE MATTER", "WHAT SHOULD NOT WAIT"];
+const QUICK_SHARES = ["A PICK", "WHEN TO INTERRUPT", "CHECK BEFORE YOU SEND", "WHERE YOU TEND TO FALL SHORT", "WHAT THE APP CAN DO", "SEND"];
 
 /** The named sections of a prompt, in its order. A section runs from its heading (a line in capitals) to the next. */
 export function sectionsOf(text: string, titles: string[]): string {
@@ -26,8 +25,7 @@ export function sectionsOf(text: string, titles: string[]): string {
 }
 
 export const guidePrompt = (name: PromptName): string => {
-  if (name === "actions") return systemPrompt(`${read("actions.md")}\n\n${read("writing.md")}`);
   if (name === "lead_in") return systemPrompt(read("lead-in.md"));
-  if (name === "quick") return systemPrompt(`${read("quick.md")}\n\n${sectionsOf(read("actions.md"), QUICK_SHARES)}\n\n${read("writing.md")}`);
+  if (name === "quick") return systemPrompt(`${read("quick.md")}\n\n${sectionsOf(read("actions.md"), QUICK_SHARES)}`);
   return systemPrompt(read(`${name}.md`));
 };

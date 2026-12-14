@@ -70,7 +70,7 @@ const strOrNull = { type: ["string", "null"] };
 /** send_action. The light pass may also pick an action from the town's set by its position. */
 export const sendActionTool = (light: boolean) => {
   const properties: Record<string, object> = {
-    idea: { type: "string", description: "The idea in ideas.md it carries out: its number there and its opportunity in a few words." },
+    idea: { type: "string", description: "The item in open.md it serves: its number there and a few words." },
     thread: { type: "string", description: "The matter it belongs to, in a word or two, the same words every time." },
     day: { type: "string", description: "The day it reaches them, like 2026-12-09, in their time zone." },
     time: { type: "string", description: "The time of day, 24-hour, like 07:15." },

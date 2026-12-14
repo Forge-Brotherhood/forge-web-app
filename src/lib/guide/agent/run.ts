@@ -56,11 +56,11 @@ export const weightOf = (entries: Entry[]): number =>
 /**
  * Why the actions step should run, or null to skip it without calling the model. It runs when it has
  * never run; when an answer, or anything else of theirs, has come in since it last ran; when a send
- * went unanswered, news around them came in, or a Plan line in ideas.md names a day after the day it
+ * went unanswered, news around them came in, or the notes (open.md, today.md) name a day after the day it
  * last chose and up to today, but for these three only once QUIET_DAYS have passed since it last chose,
  * so a person who is away is thought of every third day.
  */
-export function actionsDue(args: { actionsSeen: Set<string> | null; lastChose: string | null; entries: Entry[]; around: Entry[]; ideas: string; today: string }): string | null {
+export function actionsDue(args: { actionsSeen: Set<string> | null; lastChose: string | null; entries: Entry[]; around: Entry[]; notes: string; today: string }): string | null {
   if (!args.actionsSeen) return "first";
   const isFresh = (e: Entry) => !args.actionsSeen!.has(e.id);
   const fresh = args.entries.filter(isFresh);
@@ -70,8 +70,7 @@ export function actionsDue(args: { actionsSeen: Set<string> | null; lastChose: s
   if (!args.lastChose || addDays(args.lastChose, QUIET_DAYS) <= args.today) {
     if (fresh.some((e) => e.id.startsWith("sent:"))) return "unanswered";
     if (args.around.some(isFresh)) return "around";
-    const planDays = args.ideas.split("\n").filter((line) => /plan:/i.test(line)).flatMap((line) => line.match(DATE) ?? []);
-    if (planDays.some((day) => day > since && day <= args.today)) return "idea_day";
+    if ((args.notes.match(DATE) ?? []).some((day) => day > since && day <= args.today)) return "item_day";
   }
   return null;
 }
@@ -194,7 +193,7 @@ export async function runGuideStep(kind: StepKind, runId: string, deps: StepDeps
       }
     }
 
-    const why = kind === "actions" ? actionsDue({ actionsSeen: seen, lastChose: seenOn, entries, around, ideas: files["ideas.md"] ?? "", today }) : null;
+    const why = kind === "actions" ? actionsDue({ actionsSeen: seen, lastChose: seenOn, entries, around, notes: `${files["open.md"] ?? ""}\n${files["today.md"] ?? ""}`, today }) : null;
     if (kind === "actions") {
       if (!why) {
         await deps.store.addCounts(runId, NO_COUNTS, kind);

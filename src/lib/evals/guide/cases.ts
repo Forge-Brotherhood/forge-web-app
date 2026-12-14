@@ -257,7 +257,7 @@ const MARCUS: GuideCase = {
   input:
     "Marcus in Columbus, married to Priya with a son Theo who is seven. His town has events on through December. Earlier the guide sent an Advent idea he opened and never answered, and a men's breakfast he turned down.",
   expect:
-    "Follows up the unanswered Advent idea in new words with real choices, and does not send the men's breakfast again. Hands the family something ready for a real day coming, such as the lights walk or the Christmas Eve service, with times, place and cost from the listings. Leads toward Priya and Theo. Starts from the folder it was given and keeps its shape.",
+    "Does not chase the unanswered Advent idea for its own sake: if it comes back, it is because it matters this week, with a way to keep going or let it go. Does not send the men's breakfast again. Hands the family something ready for a real day coming, such as the lights walk or the Christmas Eve service, with times, place and cost from the listings. Leads toward Priya and Theo. Carries what is still true in the old notes it was given over into the new ones.",
   timezone: "America/New_York",
   now: "2026-12-09T12:00:00Z",
   person: `Today is Wednesday 9 December 2026, 7:00 in the morning, in Columbus, Ohio. The person's first name is Marcus.

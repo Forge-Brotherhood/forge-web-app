@@ -28,7 +28,7 @@ export type LeadInInput = {
   first: string;
   standing: string[];
   entries: Entry[];
-  /** The folder: only who.md and direction.md are sent. */
+  /** The folder: only memory.md is sent. */
   files: Record<string, string>;
   /** Stored actions whose day has not passed. */
   planned: GuideAction[];
@@ -46,7 +46,7 @@ export type LeadInInput = {
 
 /** Tries for one reading: the first answer and one more after a refusal. */
 const TRIES = 2;
-const FOLDER_FILES = ["who.md", "direction.md"];
+const FOLDER_FILES = ["memory.md"];
 /** Entries of theirs that can bear on a book: notes, highlights, journal lines and readings. */
 const THEIRS = /^(note|highlight|journal|reading):/;
 

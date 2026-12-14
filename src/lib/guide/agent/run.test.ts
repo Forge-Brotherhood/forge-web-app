@@ -273,7 +273,7 @@ test("the actions step is skipped without a model call when nothing is near, due
 test("each thing that makes the actions step run", () => {
   const today = "2026-12-07";
   const e = (id: string, line = id) => ({ id, line });
-  const base = { actionsSeen: new Set(["note:1"]), lastChose: "2026-12-01", entries: [e("note:1")], around: [], ideas: "1. **Plan:** work, 2026-12-11. sent 2026-12-01.", today };
+  const base = { actionsSeen: new Set(["note:1"]), lastChose: "2026-12-01", entries: [e("note:1")], around: [], notes: "- 1. Work decision, held to 2026-12-11. Sent 2026-12-01.", today };
   assert.equal(actionsDue(base), null);
   assert.equal(actionsDue({ ...base, actionsSeen: null }), "first");
   assert.equal(actionsDue({ ...base, entries: [...base.entries, e("answer:abcd1234")] }), "answer");
@@ -281,30 +281,29 @@ test("each thing that makes the actions step run", () => {
   assert.equal(actionsDue({ ...base, entries: [...base.entries, e("reading:JHN.3.1207")] }), "theirs", "a chapter read too");
   assert.equal(actionsDue({ ...base, entries: [...base.entries, e("activity:g1-check_in-1207", "Not taken up yet.")] }), null, "an offer they have not touched is not theirs");
   assert.equal(actionsDue({ ...base, entries: [...base.entries, e("sent:abcd1234")] }), "unanswered");
-  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-07. next follow-up 2026-12-07." }), "idea_day");
-  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-10." }), null, "a Plan day ahead waits for its day");
-  assert.equal(actionsDue({ ...base, ideas: "1. **Plan:** work, 2026-12-01." }), null, "the day it last chose was already chosen on");
-  assert.equal(actionsDue({ ...base, ideas: "**Opportunity:** on 2026-12-07 [note:1]" }), null, "only Plan lines count");
+  assert.equal(actionsDue({ ...base, notes: "- 1. Work decision, look again 2026-12-07." }), "item_day");
+  assert.equal(actionsDue({ ...base, notes: "- 1. Work decision, held to 2026-12-10." }), null, "a day ahead waits for its day");
+  assert.equal(actionsDue({ ...base, notes: "- 1. Work decision, held to 2026-12-01." }), null, "the day it last chose was already chosen on");
   assert.equal(actionsDue({ ...base, around: [e("church:info"), e("town:area")] }), "around", "news around them, once QUIET_DAYS have passed");
   assert.equal(actionsDue({ ...base, lastChose: "2026-12-05", around: [e("church:info")] }), null, "news around them is not theirs, and waits like a send");
   assert.equal(actionsDue({ ...base, around: [e("note:2")] }), "around", "only their own entries are theirs");
 });
 
-test("a person who is away: follow-ups and Plan days wait three days from the last choice, and a skipped day is caught up", () => {
+test("a person who is away: follow-ups and days the notes name wait three days from the last choice, and a skipped day is caught up", () => {
   const away = { actionsSeen: new Set<string>(), lastChose: "2026-12-04", entries: [], around: [] };
-  // Day 1 after it chose, a Plan line names that day: it waits.
-  assert.equal(actionsDue({ ...away, ideas: "1. **Plan:** work, 2026-12-05.", today: "2026-12-05" }), null);
-  assert.equal(actionsDue({ ...away, entries: [{ id: "sent:abcd1234", line: "x" }], ideas: "", today: "2026-12-05" }), null, "an unanswered send waits too");
-  // Day 3: a Plan line for today runs it, and so does one for day 1, which was skipped.
-  assert.equal(actionsDue({ ...away, ideas: "1. **Plan:** work, 2026-12-07.", today: "2026-12-07" }), "idea_day");
-  assert.equal(actionsDue({ ...away, ideas: "1. **Plan:** work, 2026-12-05.", today: "2026-12-07" }), "idea_day", "a skipped day is caught up");
-  assert.equal(actionsDue({ ...away, entries: [{ id: "sent:abcd1234", line: "x" }], ideas: "", today: "2026-12-07" }), "unanswered");
+  // Day 1 after it chose, the notes name that day: it waits.
+  assert.equal(actionsDue({ ...away, notes: "- 1. Work, held to 2026-12-05.", today: "2026-12-05" }), null);
+  assert.equal(actionsDue({ ...away, entries: [{ id: "sent:abcd1234", line: "x" }], notes: "", today: "2026-12-05" }), null, "an unanswered send waits too");
+  // Day 3: a line naming today runs it, and so does one naming day 1, which was skipped.
+  assert.equal(actionsDue({ ...away, notes: "- 1. Work, held to 2026-12-07.", today: "2026-12-07" }), "item_day");
+  assert.equal(actionsDue({ ...away, notes: "- 1. Work, held to 2026-12-05.", today: "2026-12-07" }), "item_day", "a skipped day is caught up");
+  assert.equal(actionsDue({ ...away, entries: [{ id: "sent:abcd1234", line: "x" }], notes: "", today: "2026-12-07" }), "unanswered");
   // Anything of theirs, or an answer, does not wait.
-  assert.equal(actionsDue({ ...away, entries: [{ id: "answer:abcd1234", line: "x" }], ideas: "", today: "2026-12-05" }), "answer");
-  assert.equal(actionsDue({ ...away, entries: [{ id: "highlight:abcd1234", line: "x" }], ideas: "", today: "2026-12-05" }), "theirs");
+  assert.equal(actionsDue({ ...away, entries: [{ id: "answer:abcd1234", line: "x" }], notes: "", today: "2026-12-05" }), "answer");
+  assert.equal(actionsDue({ ...away, entries: [{ id: "highlight:abcd1234", line: "x" }], notes: "", today: "2026-12-05" }), "theirs");
   // News around them waits as a send does.
-  assert.equal(actionsDue({ ...away, around: [{ id: "church:info", line: "x" }], ideas: "", today: "2026-12-05" }), null);
-  assert.equal(actionsDue({ ...away, around: [{ id: "church:info", line: "x" }], ideas: "", today: "2026-12-07" }), "around");
+  assert.equal(actionsDue({ ...away, around: [{ id: "church:info", line: "x" }], notes: "", today: "2026-12-05" }), null);
+  assert.equal(actionsDue({ ...away, around: [{ id: "church:info", line: "x" }], notes: "", today: "2026-12-07" }), "around");
 });
 
 test("entries weigh by their kind", () => {

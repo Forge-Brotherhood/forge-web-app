@@ -11,7 +11,7 @@ import { GUIDE_SOUL } from "@/lib/guide/soul";
 import { GuideModelError, type ModelCall, type ModelResponse } from "./model";
 import { guidePrompt } from "./prompts";
 import { namesOf, refuseQuery } from "./search";
-import { runGuideSession, strongestIdeas, type SessionInput } from "./session";
+import { runGuideSession, type SessionInput } from "./session";
 
 after(() => getKVClient().disconnect?.());
 
@@ -337,13 +337,13 @@ test("each step's instructions load after the soul, with no lab-only parts", () 
   for (const name of ["heartbeat", "actions", "quick", "light"] as const) {
     const prompt = guidePrompt(name);
     assert.ok(prompt.startsWith(GUIDE_SOUL.trim()));
-    assert.match(prompt, name === "quick" ? /THIS IS A QUICK PASS/ : /THIS IS NOT A CONVERSATION/);
+    assert.match(prompt, name === "quick" ? /THIS IS A CHECK-IN/ : /THIS IS NOT A CONVERSATION/);
     assert.doesNotMatch(prompt, /person building|\[passage:|\| first \| second \|/);
   }
-  // The quick pass shares how to judge, timing and writing with the actions step, and none of its daily work or files.
+  // The quick pass shares how to write, when to interrupt and how to send with the actions step, and none of its choosing or notes.
   const quick = guidePrompt("quick");
-  for (const heading of ["JUDGE", "ONE THING A DAY ABOUT ANY ONE MATTER", "WHAT SHOULD NOT WAIT", "THE OPENING MESSAGE", "SEND"]) assert.match(quick, new RegExp(`\\n${heading}\\n`));
-  for (const heading of ["DAILY WORK, FIRST", "CHOOSE", "RECORD"]) assert.doesNotMatch(quick, new RegExp(`\\n${heading}\\n`));
+  for (const heading of ["A PICK", "WHEN TO INTERRUPT", "CHECK BEFORE YOU SEND", "WHAT THE APP CAN DO", "SEND"]) assert.match(quick, new RegExp(`\\n${heading}\\n`));
+  for (const heading of ["WHAT REACHES THEM", "THE MORNING NOTE", "A SUGGESTION", "RECORD"]) assert.doesNotMatch(quick, new RegExp(`\\n${heading}\\n`));
 });
 
 test("a quick pass sends at most two actions and has no file tool", async () => {
@@ -418,9 +418,3 @@ test("edit_file is offered wherever write_file is, edits the folder, and file an
   assert.ok(!quick.requests[0].tools.some((t: any) => t.name === "edit_file"));
 });
 
-test("the strongest ideas are the first six items on the page, whatever their numbers", () => {
-  const items = [31, 13, 40, 5, 6, 33, 2, 1].map((n) => `${n}. **Idea:** idea ${n}.`).join("\n");
-  const top = strongestIdeas(items);
-  assert.ok(top.includes("idea 13.") && top.includes("idea 33.") && !top.includes("idea 2.") && !top.includes("idea 1."));
-  assert.equal(strongestIdeas(`## Strongest\n\n41. a\n\n## For breadth\n\n3. b`), "## Strongest\n\n41. a\n\n");
-});

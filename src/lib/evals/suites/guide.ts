@@ -14,8 +14,8 @@ import { resolveShowBlockCall } from "@/lib/guide/uiBlocks";
 /**
  * The guide agent (heartbeat-agent-plan.md §10): invented people through a heartbeat and then an
  * actions step with the real model and the agent's own session, searches answered from recordings.
- * Code checks per idea, per action and per run; the grader answers the rubric's questions for each
- * of the six strongest ideas and each action. A case takes minutes, so it runs as a Workflow.
+ * Code checks per action and per run; the grader answers the rubric's questions for each action.
+ * A case takes minutes, so it runs as a Workflow.
  */
 
 /** Cards are made as for a reader with no settings: the provider's default translation. */
@@ -39,9 +39,9 @@ const promptsHash = () => {
 
 const MODEL = modelFor("plus");
 /** A rough figure for one case: rounds replay the whole exchange, so input grows with each. */
-const ROUNDS = { heartbeat: 8, actions: 10 };
+const ROUNDS = { heartbeat: 3, actions: 5 };
 const OUTPUT_TOKENS_PER_ROUND = 1500;
-const GRADER_CALLS = 11;
+const GRADER_CALLS = 4;
 
 const caseChars = (caseId: string) => {
   const c = guideCase(caseId);
@@ -52,7 +52,7 @@ export const guideSuite: EvalSuite = {
   id: "guide",
   title: "Guide agent",
   description:
-    "Invented people through the guide's heartbeat and actions steps with the real model; searches are recorded. Code checks per idea, per action and per run, and the rubric's questions asked of each of the six strongest ideas and each action. Each case runs as a Workflow and takes minutes.",
+    "Invented people through the guide's heartbeat and actions steps with the real model; searches are recorded. Code checks per action and per run, and the rubric's questions asked of each action. Each case runs as a Workflow and takes minutes.",
   repeats: 1,
   model: MODEL,
   version: `${MODEL}, prompts ${promptsHash()}, cases ${hash(JSON.stringify(GUIDE_CASES))}, rubric ${hash(RUBRIC_TEXT)}`,
