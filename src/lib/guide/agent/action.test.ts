@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { getKVClient } from "@/lib/kv";
-import { buildAction, checkAction, guideActionSchema, soonest, type CheckContext, type GuideAction, type SendActionArgs } from "./action";
+import { buildAction, cardRefusal, checkAction, guideActionSchema, soonest, type CheckContext, type GuideAction, type SendActionArgs } from "./action";
 
 // The seven checks of heartbeat-agent-contract.md §6, and building an action from what the model sends.
 // Invented data only. Importing the card code opens the KV client, which is closed after the tests so
@@ -173,4 +173,18 @@ test("the first moment a notification may go: a minute from now, or when quiet h
   assert.deepEqual(soonest("2026-12-07", 5 * 60 + 10, quiet), { day: "2026-12-07", time: "07:00" }, "before morning: today, when quiet hours end");
   assert.deepEqual(soonest("2026-12-07", 22 * 60, quiet), { day: "2026-12-08", time: "07:00" }, "at night: tomorrow morning");
   assert.deepEqual(soonest("2026-12-07", 23 * 60 + 59, { start: "00:00", end: "00:00" }), { day: "2026-12-08", time: "00:00" }, "no quiet hours, over midnight");
+});
+
+test("a Home card fits 148 pt: a title of 60 characters and a one-sentence reason of 80", () => {
+  const card = (title: string, body: string) => ({ title, body, chips: [] });
+  assert.equal(cardRefusal("conversation", card("Wednesday morning prayer at Grace Community", "You asked for help praying more. They meet at 7, before work, in the chapel.")), null);
+  assert.equal(cardRefusal("conversation", null), null);
+  assert.match(cardRefusal("conversation", card("x".repeat(61), "Why."))!, /title is 61 characters/);
+  assert.match(cardRefusal("conversation", card("A title", "y".repeat(81)))!, /body is 81 characters/);
+});
+
+test("a thread post needs a Home card: its question and why", () => {
+  assert.match(cardRefusal("thread", null)!, /question you ask there/);
+  assert.equal(cardRefusal("thread", { title: "How did last night's prayer go?", body: "You said evenings are when you pray best.", chips: [] }), null);
+  assert.equal(cardRefusal("reading", null), null);
 });

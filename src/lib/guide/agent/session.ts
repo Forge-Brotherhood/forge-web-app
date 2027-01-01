@@ -1,6 +1,6 @@
 import { buildShowBlockTool, type GuideBlock, type GuideBlockKind, type ShowBlockResult } from "@/lib/guide/uiBlocks";
 import { clockMinutes, localParts } from "@/lib/heartbeat/rules";
-import { ACTIVITY_SURFACES, buildAction, checkAction, clockOf, sendActionArgs, sendActionTool, soonest, unseenUrl, urlsIn, type GuideAction } from "./action";
+import { ACTIVITY_SURFACES, buildAction, cardRefusal, checkAction, clockOf, sendActionArgs, sendActionTool, soonest, unseenUrl, urlsIn, type GuideAction } from "./action";
 import { buildActivity } from "./activity";
 import { MODEL_TIMEOUT_MS, REASONING_EFFORT, SEND_NOW_FROM, TIERS, costCents } from "./config";
 import type { Entry } from "./entries";
@@ -283,6 +283,9 @@ export async function runGuideSession(s: SessionInput): Promise<SessionResult> {
       const mayInterrupt = lands && matters >= SEND_NOW_FROM;
       if (mayInterrupt && !parsed.data.push) return refusal(`Not sent. You rated it ${matters}, and the highest rated of what is not timed reaches them at once, with a notification. Give it one, in words safe on a lock screen that say nothing private, and send it again with the same rating.`);
       if (lands && parsed.data.surface === "conversation" && !parsed.data.card) return refusal(`Not sent. It is not timed, so it goes on their Home page when you finish, as a card. Give it a Home card and send it again.`);
+      // A pick from the town's set keeps the set's card.
+      const badCard = own ? cardRefusal(parsed.data.surface, parsed.data.card) : null;
+      if (badCard) return refusal(badCard);
       // Only the highest rated may keep a notification, so one that cannot be it is checked without one.
       if (lands && !mayInterrupt) parsed.data.push = null;
       // Its day and time are only where it falls back to, so a moment already past is taken as the soonest one.
