@@ -1,4 +1,4 @@
-import type { buildChatContextBundle, ChatContext } from "@/lib/chat/chatContextBundle";
+import { BIBLE_CHAT_START_MESSAGE, type buildChatContextBundle, type ChatContext } from "@/lib/chat/chatContextBundle";
 import type { HandleChatInput } from "@/lib/chat/handleChatRequest";
 import type { EvalCase } from "@/lib/evals/types";
 
@@ -73,6 +73,7 @@ export const voiceBundleArgs = (c: VoiceCase, turn: number, continuation = false
   entrypoint: c.setup?.goalThread ? "goal_thread" : c.setup?.entrypoint ?? "other",
   mode: c.setup?.mode ?? "general",
   isNewConversation: turn === 0 && !continuation,
-  message: continuation ? "" : c.messages[turn],
+  // The reader case is the app opening Lumen on selected verses, which it marks with this message.
+  message: continuation ? "" : turn === 0 && c.setup?.entrypoint === "bible_reader" ? BIBLE_CHAT_START_MESSAGE : c.messages[turn],
   ...c.setup,
 });
