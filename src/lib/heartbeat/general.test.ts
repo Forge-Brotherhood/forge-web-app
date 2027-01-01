@@ -186,7 +186,7 @@ test("a chat request from the general conversation carries its summary and last 
 
 test("a check-in planned for someone looking for a church is posted in the general conversation on its day, and only for them", async () => {
   const visit = { ...entry("general", "check_in", 5, "planned"), note: "Before Sunday: the visit to Grace Chapel" };
-  const brief: Brief = { ...fixture("church-nativity-care").brief, person: fixture("church-nativity-general").brief.person, church: { status: "looking", raise: true }, general: { thread: { turns: [] }, activities: [visit], openLoops: [] } };
+  const brief: Brief = { ...fixture("church-nativity-general").brief, church: { status: "looking", raise: true }, general: { thread: { turns: [] }, activities: [visit], openLoops: [] } };
   const f: Fixture = { name: "looking", description: "", brief, trigger: "app_open", expect: "", now: SATURDAY };
   const checkIn = { reason: "due", type: "check_in", payload: { options: ["It went well", "I didn't make it", "I'd like to make it my church"] }, message: "How was Grace Chapel, if you were able to visit?" };
   const { output, calls } = await beat(f, { posts: [checkIn] }, SATURDAY, null);
