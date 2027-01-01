@@ -231,6 +231,26 @@ export function soonest(today: string, nowMinutes: number, quiet: { start: strin
   return { day: clockMinutes(quiet.end) > minute ? day : addDays(day, 1), time: quiet.end };
 }
 
+/** A Home card is 148 pt: its title in two lines and why it is theirs in two more. */
+export const CARD_TITLE_MAX = 60;
+export const CARD_REASON_MAX = 80;
+
+/**
+ * Why an action of the agent's own cannot have the Home card it was given, or null. A thread post
+ * shows on Home as its thread's question, so it needs a card whose title is that question.
+ */
+export function cardRefusal(surface: GuideAction["surface"], card: SendActionArgs["card"]): string | null {
+  if (surface === "thread" && !card) {
+    return "Not sent. A post in a thread shows on their Home page as a card. Give it a Home card: the question you ask there as its title, and why in one sentence, and send it again.";
+  }
+  if (!card) return null;
+  const title = card.title.trim();
+  const reason = card.body.trim();
+  if (title.length > CARD_TITLE_MAX) return `Not sent. The Home card's title is ${title.length} characters. It shows in two lines, so keep it to ${CARD_TITLE_MAX}: what it is, in a few words.`;
+  if (reason.length > CARD_REASON_MAX) return `Not sent. The Home card's body is ${reason.length} characters. It is one sentence on why this is theirs, in two lines, so keep it to ${CARD_REASON_MAX}. The rest belongs in the opening.`;
+  return null;
+}
+
 // MARK: The checks (contract §6)
 
 export type CheckContext = {

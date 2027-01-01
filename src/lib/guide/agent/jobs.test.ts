@@ -236,6 +236,19 @@ test("a church item raised for a goal goes in that goal's thread with its listed
   assert.match(answers[1], /does not appear in any entry/);
 });
 
+test("send_action refuses a Home card that is too long and a thread post with none", async () => {
+  const long = { title: "x".repeat(61), body: "Why.", chips: [] };
+  const { model, answers } = scripted([
+    [call("send_action", conversation({ card: long }), "a"), call("send_action", conversation({ surface: "thread", card: null }), "b"), call("send_action", conversation({}), "c")],
+    [say("Done.")],
+  ]);
+  const result = await runGuideSession(session(model));
+  assert.match(answers[0], /title is 61 characters/);
+  assert.match(answers[1], /Give it a Home card/);
+  assert.equal(result.actions.length, 1);
+  assert.equal(result.counts.actionsRefused, 2);
+});
+
 test("the actions step is given what is new, what today's plan cites and their signals, not every entry", async () => {
   const entries = Array.from({ length: 60 }, (_, i) => ({ id: `note:n${String(i).padStart(7, "0")}`, line: `[note:n${String(i).padStart(7, "0")}] ${"An invented note about the week, a sentence or two long. ".repeat(3)}` }));
   entries.push({ id: "answer:abcd1234", line: '[answer:abcd1234] They chose "I\'ll try it".' });
